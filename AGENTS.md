@@ -1,110 +1,65 @@
-# AGENTS.md - spatial-cad-mcp: MCP servers for CAD / BIM / GIS / HDM, built for AI-to-AI use
+# AGENTS.md
 
-For any agent (Claude, GPT/Codex, Mistral, small models) and for humans. Claude Code reads
-[CLAUDE.md](CLAUDE.md), which points here; Codex reads this file natively. Short on purpose:
-the details live in [docs/](docs/) and the per-package READMEs.
+Entry point for coding agents and humans. Keep this file under 120 lines; detail lives in [docs/agent-guide.md](docs/agent-guide.md).
+Standard: **repo-standard/1.0.0rc9**, runtime contract **platform-contract/1** ([docs/PLATFORM_CONTRACT.md](docs/PLATFORM_CONTRACT.md)). Profile and capabilities: [.repo-standard.toml](.repo-standard.toml). Active exceptions: [.standard/exceptions.toml](.standard/exceptions.toml) with [ADR 0001](docs/adr/0001-standard-adoption-exceptions.md).
 
-**Status: pre-alpha, MVP across all five tool groups.** `mcp-ifc` (Python) and all four Rust MCP
-servers (`mcp-dxf`, `mcp-gis`, `mcp-hdm`, `mcp-mesh`) implement sandboxed, envelope-shaped MVP
-tools. Tool names and envelopes may still evolve before the first tagged release.
+## Purpose
 
-## Setup
+`spatial-cad-mcp` provides MCP servers for CAD, BIM and GIS data, built for AI-to-AI use: sandboxed, envelope-shaped tools over IFC, DXF, GIS and HDM files. Status: pre-alpha MVP across five tool groups. It must never touch files outside the configured workspace root, never ship real project data, and never depend on private sources (this repository is public).
 
-- Python side: uv workspace (Python 3.11+).
-  ```bash
-  uv sync --all-packages
-  uv run pytest; uv run ruff check . && uv run ruff format --check .
-  ```
-- Rust side: cargo workspace (edition 2024, Rust 1.88+).
-  ```bash
-  cargo check --workspace; cargo test --workspace
-  cargo run -p cadctl -- inspect path/to/model.ifc --top 10
-  ```
-- Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
-  No tool can touch anything outside that root (see [docs/security.md](docs/security.md)).
-- Client config (any MCP host): copy from [examples/mcp.json](examples/mcp.json);
-  sample agent prompts: [examples/prompts/agent-prompts.md](examples/prompts/agent-prompts.md).
+## Read first
 
-## Data policy (strict)
+1. [docs/agent-guide.md](docs/agent-guide.md): setup, answer envelope, rules in detail, tool index, commit conventions.
+2. [docs/security.md](docs/security.md): binding sandbox rules.
+3. [docs/tool-design.md](docs/tool-design.md) and [docs/architecture.md](docs/architecture.md): tool shape and roadmap.
+4. [docs/coding-style.md](docs/coding-style.md), [docs/PLATFORM_CONTRACT.md](docs/PLATFORM_CONTRACT.md), [docs/NAMESPACES.md](docs/NAMESPACES.md).
+5. Required checks: [docs/branch-protection.md](docs/branch-protection.md). Decisions: [docs/adr/README.md](docs/adr/README.md). Migration notes: [docs/migration-v1.md](docs/migration-v1.md).
 
-Code, tests and synthetic fixtures only. Never copy real project data, client names, survey
-files, renders or local absolute paths into the repo or its examples; tests build inputs in
-`tmp_path`. Real CAD/BIM/GIS model data lives outside the repo, under the workspace root the
-operator configures. Outputs of mutating tools go to `<workspace>/outputs`, never into the repo.
+## Commands
 
-## Answers: one envelope, machine-readable codes
+| Task | Command |
+| --- | --- |
+| Python setup | `uv sync --all-packages` |
+| Python checks | `uv run pytest` and `uv run ruff check . && uv run ruff format --check .` |
+| Rust checks | `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` |
+| Inspect an IFC file | `cargo run -p cadctl -- inspect path/to/model.ifc --top 10` |
+| Standard conformance | `uvx --from "git+https://github.com/s-bidowaniec/agent-repo-template.git@faf71179cacce85397ceb6210a301edb4b8ec92e" repo-standard check --root . --repo spatial-cad-mcp --format text` |
 
-Every tool answers with the standard envelope:
+The shared `just` recipes of the standard are not adopted yet (see the exceptions). Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
 
-- Success: `{"ok": true, "data": {...}, "meta": {"tool": ..., "pagination": {...}}}`
-- Failure: `{"ok": false, "error": {"code", "message", "retryable", ...}}`
+## Rules
 
-MCP behavior: a failed call (`"ok": false`) is returned with `isError: true`, and every result
-carries the envelope as `structuredContent` (plus the same JSON as text). `cadctl sandbox-check`
-exits 0 allowed, 2 not configured, 4 refused. The mesh tools use the `cadmesh_` prefix; the former `mesh_*`
-names remain as deprecated aliases for at least one release and 90 days ([docs/migration-v1.md](docs/migration-v1.md)).
+1. Orient first: call the group's summary tool before any other call; report counts before details.
+2. Never pull raw geometry or full entity trees into context; use the paginated query tools.
+3. Read-only tools are separate from mutators. Mutators write a **new** file under `<workspace>/outputs` and never modify inputs.
+4. All file arguments are relative to `MCP_CAD_WORKSPACE_ROOT`; never work around or loosen the sandbox.
+5. Verify before claiming success: tests, ruff, cargo check/clippy/test and CI stay green; never loosen a failing test.
+6. Keep the envelope vocabulary identical across Python and Rust. Failed calls set `isError` and carry `structuredContent`.
+7. Contract changes (tool names, schemas, error codes, env vars) need tests, a CHANGELOG entry and an ADR if breaking. Tool prefixes and env prefixes follow [docs/NAMESPACES.md](docs/NAMESPACES.md).
+8. Claim an issue before work, use `<type>/<issue>-<slug>` branches, never push to `main`, never disable a check to pass CI.
+9. English only in code, docs, commits and issues.
 
-Base error codes: `workspace_not_configured`, `path_traversal`, `path_outside_workspace`,
-`file_not_found`, `invalid_input`, `cannot_open_ifc` (or format-specific equivalents),
-`not_implemented` (scaffold tools), `internal_error` (`retryable: true`).
+## Data
 
-Lists are bounded (limit cap 200, `meta.limit_clamped_to` when clamped); long values are
-truncated. Narrow the query or paginate instead of asking for raw dumps.
+Code, tests and synthetic fixtures only. Never copy real project data, client names, survey files, renders, local absolute paths or personal e-mail addresses into the repo; tests build inputs in `tmp_path`. Real CAD/BIM/GIS data lives outside the repo under the workspace root the operator configures (`MCP_CAD_WORKSPACE_ROOT`). Mutator outputs go to `<workspace>/outputs`.
 
-## Rules for agents
+## Layout
 
-1. Orient first: call the group's summary tool (`ifc_summary`, later `dxf_summary`,
-   `gis_summary`, `hdm_summary`, `cadmesh_summary`) before any other call, and report counts
-   before details.
-2. Never pull raw geometry or full entity trees into your context. Use the paginated query
-   tools; fetch more pages only when the task needs them.
-3. Read-only tools are separate from mutating tools. Mutators (`dxf_export_slice`, `dxf_to_mesh`,
-   `dxf_centerline`, `dxf_labels_to_3d`, `gis_export_bbox`, `hdm_export_slice`, `cadmesh_slice_bbox`,
-   `cadmesh_improve_flips`, `cadmesh_cut_plane`, `cadmesh_volumes_intersect` with `output_dxf_name`,
-   `cadmesh_to_dxf`) always write a **new** file under `<workspace>/outputs` and return a structured
-   diff - inputs are never modified.
-4. All file arguments are relative to `MCP_CAD_WORKSPACE_ROOT`. `..` traversal,
-   outside-absolute paths and symlink escapes are rejected; do not try to work around the
-   sandbox, and do not loosen it to make a call pass.
-5. Verify before claiming success: `uv run pytest`, `ruff check`, `cargo check`/`clippy`/`test`
-   and the CI workflow must stay green after your change. Report failing checks honestly; do
-   not "fix" a failing test by loosening it.
-6. Keep the envelope vocabulary consistent across Python and Rust implementations
-   (see [docs/tool-design.md](docs/tool-design.md)).
-7. Do not guess file contents: IFC/DXF/GIS/HDM files can be hundreds of MB - always confirm
-   through the summary/query tools, never by reading the raw file into the conversation.
+| Path | What |
+| --- | --- |
+| `packages/mcp-ifc`, `shared/` | Python servers and shared core (uv workspace) |
+| `packages/mcp-dxf`, `mcp-gis`, `mcp-hdm`, `mcp-mesh` | Rust MCP servers (`cadmesh_` for mesh) |
+| `crates/cad-envelope`, `cad-sandbox`, `cadctl` | Shared envelope, sandbox and CLI |
+| `docs/` | Guide, security, design, standard documents, ADRs |
+| `schemas/`, `tests/` | Standard schemas; Python tests and `tests/contract/` |
+| `.standard/`, `.repo-standard.toml`, `.copier-answers.yml` | Standard configuration and exceptions |
 
-## Tool index
+## Before you open a PR
 
-| Group | Package | Language | Tools (bold = implemented) |
-| --- | --- | --- | --- |
-| BIM | `packages/mcp-ifc` | Python (ifcopenshell) | **ifc_summary**, **ifc_query_elements**, **ifc_get_psets**, **ifc_validate_required_props** |
-| CAD | `packages/mcp-dxf` | Rust (pure Rust + rmcp) | **dxf_summary**, **dxf_query_layers**, **dxf_query_entities**, **dxf_extract_text**, **dxf_export_slice**, **dxf_to_mesh**, **dxf_centerline**, **dxf_labels_to_3d** |
-| GIS | `packages/mcp-gis` | Rust (rusqlite + rmcp) | **gis_summary**, **gis_extract_schema**, **gis_query_features**, **gis_query_point**, **gis_export_bbox** |
-| HDM | `packages/mcp-hdm` | Rust (pure Rust + rmcp) | **hdm_summary**, **hdm_query_timeseries**, **hdm_query_profiles**, **hdm_export_slice** |
-| cadmesh | `packages/mcp-mesh` | Rust (pure Rust + rmcp) | **cadmesh_summary**, **cadmesh_query_parts**, **cadmesh_query_quality**, **cadmesh_sample_elevation**, **cadmesh_section_line**, **cadmesh_diff**, **cadmesh_slice_bbox**, **cadmesh_improve_flips**, **cadmesh_cut_plane**, **cadmesh_volumes_intersect**, **cadmesh_to_dxf** |
-| CLI | `crates/cadctl` | Rust | inspect: IFC header + entity counts (no CAD libs) |
+- Run the Python and Rust checks above plus the conformance command; paste the summary in the PR.
+- Fill in the PR template (contract impact, verification, review record); update `CHANGELOG.md` under "Unreleased".
+- Sign commits with your agent's `Co-Authored-By` trailer (see the guide).
 
-Roadmaps for the scaffold groups: [docs/architecture.md](docs/architecture.md).
+## Handoff
 
-## Commit conventions
-
-Development is AI-assisted. **Every AI agent signs its commits with its own trailer**, so the
-history shows who did what:
-
-```
-Co-Authored-By: Mistral Vibe <noreply@mistral.ai>
-```
-
-Other agents use their equivalent trailer (e.g. `Co-Authored-By: Claude ...`,
-`Co-Authored-By: GPT-6 Codex ...`); use every trailer of every agent that materially shaped the
-commit. Human commits carry no trailer. Test and docs commits follow the same rule.
-
-## Maintaining these docs
-
-- New MCP tool: implement the plain function + tests first, then the FastMCP/rmcp wrapper with
-  an identical name, then update this index, the package README and [docs/tool-design.md](docs/tool-design.md).
-- New package: mirror the existing scaffold layout (Cargo.toml inheriting workspace fields,
-  `src/main.rs` stdio entry, `src/server.rs` with tools), keep the section here in sync.
-- The sandbox rules in [docs/security.md](docs/security.md) are binding: changes require
-  reviewer attention in the PR description.
+When you stop, push your branch, write the state (done, remaining, commands run and results, open questions, next step) in the issue, and release your claim ([docs/claims.md](docs/claims.md)).

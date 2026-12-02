@@ -1,0 +1,16 @@
+schema_version = "repo-standard-config/1"
+standard_version = "1.0.0rc9"
+profile = "mixed"
+capabilities = ["mcp"]
+python_floor = "3.11"
+python_layout = "python/src"
+contract = "platform-contract/1"
+visibility = "public"
+license_profile = "GPL-3.0-or-later"
+env_prefix = "MCP_CAD"
+mcp_prefix = "cadmesh_"
+agents_max_lines = 120
+
+[checks]
+legacy_baseline = ".standard/baseline.json"
+exceptions = ".standard/exceptions.toml"

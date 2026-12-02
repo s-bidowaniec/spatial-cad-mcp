@@ -1,0 +1,2 @@
+# Registered fixtures. language_paths: files with deliberate non-English text (here a Unicode test).
+language_paths = ["crates/cad-envelope/src/lib.rs"]
