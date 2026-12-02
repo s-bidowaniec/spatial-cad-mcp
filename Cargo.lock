@@ -123,6 +123,7 @@ name = "cad-envelope"
 version = "0.1.0"
 dependencies = [
  "cad-sandbox",
+ "rmcp",
  "serde",
  "serde_json",
 ]

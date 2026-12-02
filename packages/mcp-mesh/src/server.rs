@@ -4,11 +4,11 @@
 //! Supported formats: SMS `.2dm`, Wavefront `.obj`, ASCII & binary `.stl`.
 //!
 //! Implemented read-only tools:
-//! - `mesh_summary` — format, vertex/face/triangle/quad counts, 3D bbox,
+//! - `cadmesh_summary` — format, vertex/face/triangle/quad counts, 3D bbox,
 //!   watertightness, boundary/non-manifold edges, Euler characteristic, and
 //!   aggregate element QA metrics.
-//! - `mesh_query_parts` — paginated part/group/material zone summaries.
-//! - `mesh_query_quality` — paginated worst or failing elements filtered by
+//! - `cadmesh_query_parts` — paginated part/group/material zone summaries.
+//! - `cadmesh_query_quality` — paginated worst or failing elements filtered by
 //!   angle thresholds, neighbor area ratio, validity flags, or 2D/3D bbox.
 
 use crate::cad3d::{
@@ -20,7 +20,7 @@ use crate::mesh::{
     QualitySummary, SectionSample, SectionStats, TopologySummary, analyze_mesh, diff_meshes,
     improve_mesh_flips, load_mesh_file, sample_elevations, sample_section_line, write_bbox_slice,
 };
-use cad_envelope::{ToolError, paginate, resolve_input_file, run_envelope};
+use cad_envelope::{Envelope, ToolError, paginate, resolve_input_file, run_envelope};
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{schemars, tool, tool_router};
@@ -292,11 +292,11 @@ impl MeshServer {
     #[tool(
         description = "Read-only orientation summary of a 2D/3D mesh (.2dm, .obj, .stl): vertex/triangle/quad counts, 3D bounding box, watertightness, boundary/non-manifold edges, Euler characteristic, valence, and aggregate element quality QA. Call this first before querying parts or individual failing faces."
     )]
-    pub fn mesh_summary(
+    pub fn cadmesh_summary(
         &self,
         Parameters(MeshSummaryParams { mesh_path }): Parameters<MeshSummaryParams>,
-    ) -> String {
-        run_envelope("mesh_summary", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_summary", || {
             let resolved = resolve_input_file(&self.sandbox, &mesh_path)?;
             let mesh = load_mesh_file(&resolved)?;
             let analysis = analyze_mesh(&mesh);
@@ -326,11 +326,11 @@ impl MeshServer {
     #[tool(
         description = "Read-only paginated listing of parts, groups, or material zones in a mesh (.2dm materials, .obj objects/groups, .stl solids) with per-part face counts and 3D bounding boxes. Hard page cap: 200."
     )]
-    pub fn mesh_query_parts(
+    pub fn cadmesh_query_parts(
         &self,
         Parameters(params): Parameters<MeshQueryPartsParams>,
-    ) -> String {
-        run_envelope("mesh_query_parts", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_query_parts", || {
             let resolved = resolve_input_file(&self.sandbox, &params.mesh_path)?;
             let mesh = load_mesh_file(&resolved)?;
             let analysis = analyze_mesh(&mesh);
@@ -351,11 +351,11 @@ impl MeshServer {
     #[tool(
         description = "Read-only paginated element quality QA query for a mesh (.2dm, .obj, .stl). Filter by min_angle_below, max_angle_above, max_neighbor_ratio_above, only_invalid, or 2D bbox [min_x, min_y, max_x, max_y]. Results are sorted deterministically worst-first (invalid faces first, then smallest min_angle_deg). Hard page cap: 200."
     )]
-    pub fn mesh_query_quality(
+    pub fn cadmesh_query_quality(
         &self,
         Parameters(params): Parameters<MeshQueryQualityParams>,
-    ) -> String {
-        run_envelope("mesh_query_quality", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_query_quality", || {
             if let Some(b) = params.bbox
                 && (!b.iter().all(|v| v.is_finite()) || b[0] > b[2] || b[1] > b[3])
             {
@@ -431,11 +431,11 @@ impl MeshServer {
     #[tool(
         description = "Read-only barycentric 2D point-in-face elevation sampler for a surface mesh (.2dm, .obj, .stl). Accepts up to 200 [x, y] points per call and returns interpolated Z, face_id, and part (or z: null outside the surface)."
     )]
-    pub fn mesh_sample_elevation(
+    pub fn cadmesh_sample_elevation(
         &self,
         Parameters(params): Parameters<MeshSampleElevationParams>,
-    ) -> String {
-        run_envelope("mesh_sample_elevation", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_sample_elevation", || {
             if params.points.is_empty() || params.points.len() > 200 {
                 return Err(ToolError::new(
                     "invalid_input",
@@ -470,11 +470,11 @@ impl MeshServer {
     #[tool(
         description = "Read-only vertical cross-section sampler along a 2D line segment (start -> end) across a 3D surface mesh (.2dm, .obj, .stl). Returns station-elevation samples (2..=200) plus length and min/max/mean Z stats."
     )]
-    pub fn mesh_section_line(
+    pub fn cadmesh_section_line(
         &self,
         Parameters(params): Parameters<MeshSectionLineParams>,
-    ) -> String {
-        run_envelope("mesh_section_line", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_section_line", || {
             if !params.start.iter().all(|v| v.is_finite())
                 || !params.end.iter().all(|v| v.is_finite())
             {
@@ -509,11 +509,11 @@ impl MeshServer {
     #[tool(
         description = "Mutating tool: clip faces intersecting a 2D XY bbox [min_x, min_y, max_x, max_y] into a NEW `.obj` or `.2dm` file under `<workspace>/outputs/<output_name>`. Never modifies the input mesh and refuses to overwrite existing outputs."
     )]
-    pub fn mesh_slice_bbox(
+    pub fn cadmesh_slice_bbox(
         &self,
         Parameters(params): Parameters<MeshSliceBboxParams>,
-    ) -> String {
-        run_envelope("mesh_slice_bbox", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_slice_bbox", || {
             if !params.bbox.iter().all(|v| v.is_finite())
                 || params.bbox[0] > params.bbox[2]
                 || params.bbox[1] > params.bbox[3]
@@ -551,8 +551,8 @@ impl MeshServer {
     #[tool(
         description = "Read-only structured diff between two surface meshes (before_path vs after_path): vertex/face count deltas, XY-matched elevation change stats (min/max/mean_abs dz), and added/removed/modified face IDs."
     )]
-    pub fn mesh_diff(&self, Parameters(params): Parameters<MeshDiffParams>) -> String {
-        run_envelope("mesh_diff", || {
+    pub fn cadmesh_diff(&self, Parameters(params): Parameters<MeshDiffParams>) -> Envelope {
+        run_envelope("cadmesh_diff", || {
             let tol = params.xy_tolerance.unwrap_or(1e-3);
             if !tol.is_finite() || tol <= 0.0 {
                 return Err(ToolError::new(
@@ -579,11 +579,11 @@ impl MeshServer {
     #[tool(
         description = "Mutating tool: greedy diagonal edge-flipping on interior triangle pairs to reduce neighbor height-ratio spikes while preserving outer & material/part boundaries, convexity, and min angle. Writes a NEW `.2dm` or `.obj` under `<workspace>/outputs/<output_name>` with a before/after QA report."
     )]
-    pub fn mesh_improve_flips(
+    pub fn cadmesh_improve_flips(
         &self,
         Parameters(params): Parameters<MeshImproveFlipsParams>,
-    ) -> String {
-        run_envelope("mesh_improve_flips", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_improve_flips", || {
             let limit = params.height_ratio_limit.unwrap_or(1.5);
             let min_ang = params.min_angle_deg.unwrap_or(20.0);
             let min_edge = params.min_edge_length.unwrap_or(0.0);
@@ -636,11 +636,11 @@ impl MeshServer {
     #[tool(
         description = "Mutating tool: cut a 3D surface mesh (.2dm, .obj, .stl) with an arbitrary plane (horizontal `z_level`, `origin`+`normal`, or 3 `points`), chaining exact edge crossings into continuous 3D DXF polylines under `<workspace>/outputs/<output_name>`."
     )]
-    pub fn mesh_cut_plane(
+    pub fn cadmesh_cut_plane(
         &self,
         Parameters(params): Parameters<MeshCutPlaneParams>,
-    ) -> String {
-        run_envelope("mesh_cut_plane", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_cut_plane", || {
             let plane = if let Some(z) = params.z_level {
                 if !z.is_finite() {
                     return Err(ToolError::new("invalid_input", "z_level must be finite."));
@@ -690,11 +690,11 @@ impl MeshServer {
     #[tool(
         description = "Exact non-rasterized cut/fill volume & surface-intersection overlay between two 3D surfaces (A = existing, B = design). Computes exact fill/cut/net volumes, areas, dz range, and zero-lines (zB = zA). When `output_dxf_name` is set, writes 3D zero-line polylines to `<workspace>/outputs/<output_dxf_name>`."
     )]
-    pub fn mesh_volumes_intersect(
+    pub fn cadmesh_volumes_intersect(
         &self,
         Parameters(params): Parameters<MeshVolumesIntersectParams>,
-    ) -> String {
-        run_envelope("mesh_volumes_intersect", || {
+    ) -> Envelope {
+        run_envelope("cadmesh_volumes_intersect", || {
             let tol = params.height_tolerance.unwrap_or(0.005);
             if !tol.is_finite() || tol < 0.0 {
                 return Err(ToolError::new(
@@ -714,8 +714,7 @@ impl MeshServer {
             };
             let ma = load_mesh_file(&pa)?;
             let mb = load_mesh_file(&pb)?;
-            let report =
-                overlay_volumes_and_intersect(&ma, &mb, tol, resolved_out.as_deref())?;
+            let report = overlay_volumes_and_intersect(&ma, &mb, tol, resolved_out.as_deref())?;
             Ok((
                 MeshVolumesIntersectData {
                     surface_a_path: params.surface_a_path,
@@ -731,8 +730,8 @@ impl MeshServer {
     #[tool(
         description = "Mutating tool: export a 3D surface mesh (.2dm, .obj, .stl) to an ASCII DXF file under `<workspace>/outputs/<output_name>` with 3DFACE entities grouped by part/material layer and optional 3D boundary polylines."
     )]
-    pub fn mesh_to_dxf(&self, Parameters(params): Parameters<MeshToDxfParams>) -> String {
-        run_envelope("mesh_to_dxf", || {
+    pub fn cadmesh_to_dxf(&self, Parameters(params): Parameters<MeshToDxfParams>) -> Envelope {
+        run_envelope("cadmesh_to_dxf", || {
             let resolved_in = resolve_input_file(&self.sandbox, &params.mesh_path)?;
             let resolved_out = self
                 .sandbox
@@ -753,6 +752,112 @@ impl MeshServer {
                 None,
             ))
         })
+    }
+
+    #[tool(
+        name = "mesh_summary",
+        description = "DEPRECATED alias of `cadmesh_summary`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_summary`."
+    )]
+    pub fn mesh_summary_deprecated(&self, params: Parameters<MeshSummaryParams>) -> Envelope {
+        self.cadmesh_summary(params)
+    }
+
+    #[tool(
+        name = "mesh_query_parts",
+        description = "DEPRECATED alias of `cadmesh_query_parts`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_query_parts`."
+    )]
+    pub fn mesh_query_parts_deprecated(
+        &self,
+        params: Parameters<MeshQueryPartsParams>,
+    ) -> Envelope {
+        self.cadmesh_query_parts(params)
+    }
+
+    #[tool(
+        name = "mesh_query_quality",
+        description = "DEPRECATED alias of `cadmesh_query_quality`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_query_quality`."
+    )]
+    pub fn mesh_query_quality_deprecated(
+        &self,
+        params: Parameters<MeshQueryQualityParams>,
+    ) -> Envelope {
+        self.cadmesh_query_quality(params)
+    }
+
+    #[tool(
+        name = "mesh_sample_elevation",
+        description = "DEPRECATED alias of `cadmesh_sample_elevation`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_sample_elevation`."
+    )]
+    pub fn mesh_sample_elevation_deprecated(
+        &self,
+        params: Parameters<MeshSampleElevationParams>,
+    ) -> Envelope {
+        self.cadmesh_sample_elevation(params)
+    }
+
+    #[tool(
+        name = "mesh_section_line",
+        description = "DEPRECATED alias of `cadmesh_section_line`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_section_line`."
+    )]
+    pub fn mesh_section_line_deprecated(
+        &self,
+        params: Parameters<MeshSectionLineParams>,
+    ) -> Envelope {
+        self.cadmesh_section_line(params)
+    }
+
+    #[tool(
+        name = "mesh_slice_bbox",
+        description = "DEPRECATED alias of `cadmesh_slice_bbox`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_slice_bbox`."
+    )]
+    pub fn mesh_slice_bbox_deprecated(&self, params: Parameters<MeshSliceBboxParams>) -> Envelope {
+        self.cadmesh_slice_bbox(params)
+    }
+
+    #[tool(
+        name = "mesh_diff",
+        description = "DEPRECATED alias of `cadmesh_diff`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_diff`."
+    )]
+    pub fn mesh_diff_deprecated(&self, params: Parameters<MeshDiffParams>) -> Envelope {
+        self.cadmesh_diff(params)
+    }
+
+    #[tool(
+        name = "mesh_improve_flips",
+        description = "DEPRECATED alias of `cadmesh_improve_flips`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_improve_flips`."
+    )]
+    pub fn mesh_improve_flips_deprecated(
+        &self,
+        params: Parameters<MeshImproveFlipsParams>,
+    ) -> Envelope {
+        self.cadmesh_improve_flips(params)
+    }
+
+    #[tool(
+        name = "mesh_cut_plane",
+        description = "DEPRECATED alias of `cadmesh_cut_plane`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_cut_plane`."
+    )]
+    pub fn mesh_cut_plane_deprecated(&self, params: Parameters<MeshCutPlaneParams>) -> Envelope {
+        self.cadmesh_cut_plane(params)
+    }
+
+    #[tool(
+        name = "mesh_volumes_intersect",
+        description = "DEPRECATED alias of `cadmesh_volumes_intersect`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_volumes_intersect`."
+    )]
+    pub fn mesh_volumes_intersect_deprecated(
+        &self,
+        params: Parameters<MeshVolumesIntersectParams>,
+    ) -> Envelope {
+        self.cadmesh_volumes_intersect(params)
+    }
+
+    #[tool(
+        name = "mesh_to_dxf",
+        description = "DEPRECATED alias of `cadmesh_to_dxf`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_to_dxf`."
+    )]
+    pub fn mesh_to_dxf_deprecated(&self, params: Parameters<MeshToDxfParams>) -> Envelope {
+        self.cadmesh_to_dxf(params)
     }
 }
 
@@ -785,17 +890,18 @@ E4Q 2 1 3 4 5 2
     fn summary_parts_and_quality_qa_work_end_to_end() {
         let (dir, srv) = make_workspace("e2e");
 
-        let sum: Value = serde_json::from_str(&srv.mesh_summary(Parameters(MeshSummaryParams {
-            mesh_path: "test.2dm".to_string(),
-        })))
-        .unwrap();
+        let sum: Value =
+            serde_json::from_str(&srv.cadmesh_summary(Parameters(MeshSummaryParams {
+                mesh_path: "test.2dm".to_string(),
+            })))
+            .unwrap();
         assert_eq!(sum["ok"], true);
         assert_eq!(sum["data"]["vertex_count"], 5);
         assert_eq!(sum["data"]["face_count"], 2);
         assert_eq!(sum["data"]["part_count"], 2);
 
         let parts: Value =
-            serde_json::from_str(&srv.mesh_query_parts(Parameters(MeshQueryPartsParams {
+            serde_json::from_str(&srv.cadmesh_query_parts(Parameters(MeshQueryPartsParams {
                 mesh_path: "test.2dm".to_string(),
                 limit: Some(10),
                 offset: Some(0),
@@ -804,8 +910,8 @@ E4Q 2 1 3 4 5 2
         assert_eq!(parts["ok"], true);
         assert_eq!(parts["data"]["parts"].as_array().unwrap().len(), 2);
 
-        let qa: Value =
-            serde_json::from_str(&srv.mesh_query_quality(Parameters(MeshQueryQualityParams {
+        let qa: Value = serde_json::from_str(&srv.cadmesh_query_quality(Parameters(
+            MeshQueryQualityParams {
                 mesh_path: "test.2dm".to_string(),
                 min_angle_below: Some(5.0),
                 max_angle_above: None,
@@ -814,14 +920,15 @@ E4Q 2 1 3 4 5 2
                 bbox: None,
                 limit: Some(10),
                 offset: Some(0),
-            })))
-            .unwrap();
+            },
+        )))
+        .unwrap();
         assert_eq!(qa["ok"], true);
         // Sliver triangle 1 has min angle ~1.15 deg
         assert_eq!(qa["data"]["faces"][0]["face_id"], 1);
 
         let sliced: Value =
-            serde_json::from_str(&srv.mesh_slice_bbox(Parameters(MeshSliceBboxParams {
+            serde_json::from_str(&srv.cadmesh_slice_bbox(Parameters(MeshSliceBboxParams {
                 mesh_path: "test.2dm".to_string(),
                 bbox: [0.0, 0.0, 10.0, 0.5],
                 output_name: "clip.2dm".to_string(),
@@ -832,7 +939,7 @@ E4Q 2 1 3 4 5 2
         assert!(dir.join("outputs/clip.2dm").is_file());
 
         let dup: Value =
-            serde_json::from_str(&srv.mesh_slice_bbox(Parameters(MeshSliceBboxParams {
+            serde_json::from_str(&srv.cadmesh_slice_bbox(Parameters(MeshSliceBboxParams {
                 mesh_path: "test.2dm".to_string(),
                 bbox: [0.0, 0.0, 10.0, 0.5],
                 output_name: "clip.2dm".to_string(),
@@ -841,7 +948,7 @@ E4Q 2 1 3 4 5 2
         assert_eq!(dup["ok"], false);
         assert_eq!(dup["error"]["code"], "output_exists");
 
-        let elev: Value = serde_json::from_str(&srv.mesh_sample_elevation(Parameters(
+        let elev: Value = serde_json::from_str(&srv.cadmesh_sample_elevation(Parameters(
             MeshSampleElevationParams {
                 mesh_path: "test.2dm".to_string(),
                 points: vec![[5.0, 5.0], [500.0, 500.0]],
@@ -854,7 +961,7 @@ E4Q 2 1 3 4 5 2
         assert!(elev["data"]["samples"][1]["z"].is_null());
 
         let sec: Value =
-            serde_json::from_str(&srv.mesh_section_line(Parameters(MeshSectionLineParams {
+            serde_json::from_str(&srv.cadmesh_section_line(Parameters(MeshSectionLineParams {
                 mesh_path: "test.2dm".to_string(),
                 start: [1.0, 5.0],
                 end: [9.0, 5.0],
@@ -876,17 +983,19 @@ E4Q 2 1 3 4 5 2
         let (dir, srv) = make_workspace("reject");
         fs::write(dir.join("bad.xyz"), "1 2 3").unwrap();
 
-        let unsup: Value = serde_json::from_str(&srv.mesh_summary(Parameters(MeshSummaryParams {
-            mesh_path: "bad.xyz".to_string(),
-        })))
-        .unwrap();
+        let unsup: Value =
+            serde_json::from_str(&srv.cadmesh_summary(Parameters(MeshSummaryParams {
+                mesh_path: "bad.xyz".to_string(),
+            })))
+            .unwrap();
         assert_eq!(unsup["ok"], false);
         assert_eq!(unsup["error"]["code"], "unsupported_format");
 
-        let trav: Value = serde_json::from_str(&srv.mesh_summary(Parameters(MeshSummaryParams {
-            mesh_path: "../outside.obj".to_string(),
-        })))
-        .unwrap();
+        let trav: Value =
+            serde_json::from_str(&srv.cadmesh_summary(Parameters(MeshSummaryParams {
+                mesh_path: "../outside.obj".to_string(),
+            })))
+            .unwrap();
         assert_eq!(trav["ok"], false);
         assert_eq!(trav["error"]["code"], "path_traversal");
 
@@ -927,7 +1036,7 @@ E3T 4 4 1 5 1
         fs::write(dir.join("before.2dm"), before_2dm).unwrap();
         fs::write(dir.join("after.2dm"), after_2dm).unwrap();
 
-        let d: Value = serde_json::from_str(&srv.mesh_diff(Parameters(MeshDiffParams {
+        let d: Value = serde_json::from_str(&srv.cadmesh_diff(Parameters(MeshDiffParams {
             before_path: "before.2dm".to_string(),
             after_path: "after.2dm".to_string(),
             xy_tolerance: None,
@@ -953,7 +1062,7 @@ E3T 2 1 3 4 1
 E3T 3 4 5 1 1
 ";
         fs::write(dir.join("flip_in.2dm"), flip_src).unwrap();
-        let fl: Value = serde_json::from_str(&srv.mesh_improve_flips(Parameters(
+        let fl: Value = serde_json::from_str(&srv.cadmesh_improve_flips(Parameters(
             MeshImproveFlipsParams {
                 mesh_path: "flip_in.2dm".to_string(),
                 output_name: "flipped.2dm".to_string(),
@@ -968,7 +1077,7 @@ E3T 3 4 5 1 1
         assert!(dir.join("outputs/flipped.2dm").is_file());
 
         // Refuses overwrite
-        let dup: Value = serde_json::from_str(&srv.mesh_improve_flips(Parameters(
+        let dup: Value = serde_json::from_str(&srv.cadmesh_improve_flips(Parameters(
             MeshImproveFlipsParams {
                 mesh_path: "flip_in.2dm".to_string(),
                 output_name: "flipped.2dm".to_string(),
@@ -1006,22 +1115,23 @@ E4Q 1 1 2 3 4 1
         fs::write(dir.join("surf_a.2dm"), surf_a).unwrap();
         fs::write(dir.join("surf_b.2dm"), surf_b).unwrap();
 
-        let cut: Value = serde_json::from_str(&srv.mesh_cut_plane(Parameters(MeshCutPlaneParams {
-            mesh_path: "surf_b.2dm".to_string(),
-            output_name: "contour_10.dxf".to_string(),
-            z_level: Some(10.0),
-            origin: None,
-            normal: None,
-            points: None,
-            layer_name: Some("CONTOUR_10".to_string()),
-        })))
-        .unwrap();
+        let cut: Value =
+            serde_json::from_str(&srv.cadmesh_cut_plane(Parameters(MeshCutPlaneParams {
+                mesh_path: "surf_b.2dm".to_string(),
+                output_name: "contour_10.dxf".to_string(),
+                z_level: Some(10.0),
+                origin: None,
+                normal: None,
+                points: None,
+                layer_name: Some("CONTOUR_10".to_string()),
+            })))
+            .unwrap();
         assert_eq!(cut["ok"], true);
         assert_eq!(cut["data"]["report"]["polyline_count"], 1);
         assert_eq!(cut["data"]["report"]["total_length_3d"], 10.0);
         assert!(dir.join("outputs/contour_10.dxf").is_file());
 
-        let vol: Value = serde_json::from_str(&srv.mesh_volumes_intersect(Parameters(
+        let vol: Value = serde_json::from_str(&srv.cadmesh_volumes_intersect(Parameters(
             MeshVolumesIntersectParams {
                 surface_a_path: "surf_a.2dm".to_string(),
                 surface_b_path: "surf_b.2dm".to_string(),
@@ -1042,7 +1152,7 @@ E4Q 1 1 2 3 4 1
         assert!(dir.join("outputs/zero_line.dxf").is_file());
 
         let dxf_exp: Value =
-            serde_json::from_str(&srv.mesh_to_dxf(Parameters(MeshToDxfParams {
+            serde_json::from_str(&srv.cadmesh_to_dxf(Parameters(MeshToDxfParams {
                 mesh_path: "surf_a.2dm".to_string(),
                 output_name: "surf_a.dxf".to_string(),
                 include_boundary: Some(true),
@@ -1054,5 +1164,81 @@ E4Q 1 1 2 3 4 1
         assert!(dir.join("outputs/surf_a.dxf").is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    const CADMESH_TOOLS: [&str; 11] = [
+        "cadmesh_cut_plane",
+        "cadmesh_diff",
+        "cadmesh_improve_flips",
+        "cadmesh_query_parts",
+        "cadmesh_query_quality",
+        "cadmesh_sample_elevation",
+        "cadmesh_section_line",
+        "cadmesh_slice_bbox",
+        "cadmesh_summary",
+        "cadmesh_to_dxf",
+        "cadmesh_volumes_intersect",
+    ];
+
+    #[test]
+    fn tool_registry_snapshot_lists_cadmesh_tools_and_deprecated_aliases() {
+        let tools = MeshServer::tool_router().list_all();
+        let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+        names.sort();
+        let mut expected: Vec<String> = CADMESH_TOOLS.iter().map(|n| (*n).to_string()).collect();
+        expected.extend(
+            CADMESH_TOOLS
+                .iter()
+                .map(|n| n.replacen("cadmesh_", "mesh_", 1)),
+        );
+        expected.sort();
+        assert_eq!(names, expected);
+        for tool in &tools {
+            let desc = tool.description.as_deref().unwrap_or_default();
+            let deprecated = tool.name.starts_with("mesh_");
+            assert_eq!(
+                desc.starts_with("DEPRECATED alias of"),
+                deprecated,
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn deprecated_alias_behaves_like_primary_tool() {
+        let (dir, srv) = make_workspace("alias");
+        let params = || {
+            Parameters(MeshSummaryParams {
+                mesh_path: "test.2dm".to_string(),
+            })
+        };
+        let new: Value = serde_json::from_str(&srv.cadmesh_summary(params())).unwrap();
+        let old: Value = serde_json::from_str(&srv.mesh_summary_deprecated(params())).unwrap();
+        assert_eq!(new["ok"], true);
+        assert_eq!(old["data"], new["data"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_call_sets_is_error_with_structured_content() {
+        let (dir, srv) = make_workspace("iserror");
+        let bad = srv.cadmesh_summary(Parameters(MeshSummaryParams {
+            mesh_path: "missing.2dm".to_string(),
+        }));
+        let result = bad.into_result();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            result.structured_content.expect("structuredContent")["error"]["code"],
+            "file_not_found"
+        );
+        let good = srv
+            .cadmesh_summary(Parameters(MeshSummaryParams {
+                mesh_path: "test.2dm".to_string(),
+            }))
+            .into_result();
+        assert_ne!(good.is_error, Some(true));
+        assert!(good.structured_content.is_some());
+        let _ = fs::remove_dir_all(dir);
     }
 }

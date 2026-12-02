@@ -7,6 +7,7 @@
 //! spinning up a server.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::Result;
 use cad_sandbox::WorkspaceSandbox;
@@ -48,7 +49,10 @@ struct SandboxCheckResult {
     resolved_path: Option<String>,
 }
 
-fn main() -> Result<()> {
+/// Exit code of `sandbox-check` when the path is refused (`"ok": false`).
+const EXIT_POLICY_REFUSED: u8 = 4;
+
+fn main() -> Result<ExitCode> {
     match Cli::parse() {
         Cli::Inspect { path, top } => {
             let summary = ifc::inspect(&path, top)?;
@@ -74,7 +78,10 @@ fn main() -> Result<()> {
                 },
             };
             println!("{}", serde_json::to_string(&result)?);
+            if !result.ok {
+                return Ok(ExitCode::from(EXIT_POLICY_REFUSED));
+            }
         }
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

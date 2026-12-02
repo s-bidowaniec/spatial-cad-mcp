@@ -15,7 +15,8 @@ use crate::dataset::{
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
 use cad_envelope::{
-    MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope, truncate_value,
+    Envelope, MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope,
+    truncate_value,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -164,7 +165,7 @@ impl GisServer {
     pub fn gis_summary(
         &self,
         Parameters(GisSummaryParams { dataset_path }): Parameters<GisSummaryParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("gis_summary", || {
             let resolved = resolve_input_file(&self.sandbox, &dataset_path)?;
             let (format, layers) = summarize_dataset(&resolved)?;
@@ -187,7 +188,7 @@ impl GisServer {
     pub fn gis_extract_schema(
         &self,
         Parameters(params): Parameters<GisExtractSchemaParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("gis_extract_schema", || {
             let resolved = resolve_input_file(&self.sandbox, &params.dataset_path)?;
             let schemas = extract_schema(&resolved, params.layer.as_deref())?;
@@ -207,7 +208,7 @@ impl GisServer {
     pub fn gis_query_features(
         &self,
         Parameters(params): Parameters<GisQueryFeaturesParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("gis_query_features", || {
             if let Some(b) = params.bbox {
                 validate_bbox(b)?;
@@ -254,10 +255,7 @@ impl GisServer {
     #[tool(
         description = "Mutating tool: export features intersecting a 2D bbox [min_x, min_y, max_x, max_y] to a NEW GeoJSON file under `<workspace>/outputs/<output_name>`. Never modifies the source dataset and refuses to overwrite existing outputs."
     )]
-    pub fn gis_export_bbox(
-        &self,
-        Parameters(params): Parameters<GisExportBboxParams>,
-    ) -> String {
+    pub fn gis_export_bbox(&self, Parameters(params): Parameters<GisExportBboxParams>) -> Envelope {
         run_envelope("gis_export_bbox", || {
             validate_bbox(params.bbox)?;
             let resolved_in = resolve_input_file(&self.sandbox, &params.dataset_path)?;
@@ -290,10 +288,7 @@ impl GisServer {
     #[tool(
         description = "Read-only spatial point query on a GIS dataset (.gpkg, .geojson): finds features containing [x, y] (exact point-in-polygon with hole rings) or within `radius` (sorted by containment, then distance). Paginated (hard cap 200)."
     )]
-    pub fn gis_query_point(
-        &self,
-        Parameters(params): Parameters<GisQueryPointParams>,
-    ) -> String {
+    pub fn gis_query_point(&self, Parameters(params): Parameters<GisQueryPointParams>) -> Envelope {
         run_envelope("gis_query_point", || {
             if !params.xy.iter().all(|v| v.is_finite()) {
                 return Err(ToolError::new(
@@ -309,12 +304,8 @@ impl GisServer {
                 ));
             }
             let resolved = resolve_input_file(&self.sandbox, &params.dataset_path)?;
-            let (layer_name, mut matches) = query_features_by_point(
-                &resolved,
-                params.layer.as_deref(),
-                params.xy,
-                radius,
-            )?;
+            let (layer_name, mut matches) =
+                query_features_by_point(&resolved, params.layer.as_deref(), params.xy, radius)?;
 
             let mut truncated_values = 0usize;
             for m in &mut matches {
@@ -384,7 +375,13 @@ mod tests {
             })))
             .unwrap();
         assert_eq!(sch["ok"], true);
-        assert_eq!(sch["data"]["schemas"][0]["fields"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            sch["data"]["schemas"][0]["fields"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
 
         let q: Value =
             serde_json::from_str(&srv.gis_query_features(Parameters(GisQueryFeaturesParams {
@@ -452,49 +449,46 @@ mod tests {
         fs::write(dir.join("zones.geojson"), poly_gj.to_string()).unwrap();
 
         // Point inside exterior ring & outside hole -> contains=true, distance=0
-        let hit: Value = serde_json::from_str(&srv.gis_query_point(Parameters(
-            GisQueryPointParams {
+        let hit: Value =
+            serde_json::from_str(&srv.gis_query_point(Parameters(GisQueryPointParams {
                 dataset_path: "zones.geojson".to_string(),
                 xy: [2.0, 2.0],
                 radius: Some(0.0),
                 layer: None,
                 limit: Some(10),
                 offset: Some(0),
-            },
-        )))
-        .unwrap();
+            })))
+            .unwrap();
         assert_eq!(hit["ok"], true);
         assert_eq!(hit["data"]["matches"].as_array().unwrap().len(), 1);
         assert_eq!(hit["data"]["matches"][0]["fid"], 10);
         assert_eq!(hit["data"]["matches"][0]["contains"], true);
 
         // Point inside hole -> NOT contained at radius=0
-        let hole: Value = serde_json::from_str(&srv.gis_query_point(Parameters(
-            GisQueryPointParams {
+        let hole: Value =
+            serde_json::from_str(&srv.gis_query_point(Parameters(GisQueryPointParams {
                 dataset_path: "zones.geojson".to_string(),
                 xy: [5.0, 5.0],
                 radius: Some(0.0),
                 layer: None,
                 limit: Some(10),
                 offset: Some(0),
-            },
-        )))
-        .unwrap();
+            })))
+            .unwrap();
         assert_eq!(hole["ok"], true);
         assert_eq!(hole["data"]["matches"].as_array().unwrap().len(), 0);
 
         // Radius search near (11.5, 5.0) with radius=2.0 hits both marker (d=0.5) and polygon edge (d=1.5)
-        let near: Value = serde_json::from_str(&srv.gis_query_point(Parameters(
-            GisQueryPointParams {
+        let near: Value =
+            serde_json::from_str(&srv.gis_query_point(Parameters(GisQueryPointParams {
                 dataset_path: "zones.geojson".to_string(),
                 xy: [11.5, 5.0],
                 radius: Some(2.0),
                 layer: None,
                 limit: Some(10),
                 offset: Some(0),
-            },
-        )))
-        .unwrap();
+            })))
+            .unwrap();
         assert_eq!(near["ok"], true);
         assert_eq!(near["data"]["matches"].as_array().unwrap().len(), 2);
         assert_eq!(near["data"]["matches"][0]["fid"], 20);

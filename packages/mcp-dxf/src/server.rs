@@ -15,7 +15,8 @@ use crate::parser::{
     BBox3D, EntityRecord, LayerDetail, TextRecord, export_dxf_slice, parse_dxf_file,
 };
 use cad_envelope::{
-    MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope, truncate_value,
+    Envelope, MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope,
+    truncate_value,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -261,7 +262,7 @@ impl DxfServer {
     pub fn dxf_summary(
         &self,
         Parameters(DxfSummaryParams { dxf_path }): Parameters<DxfSummaryParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_summary", || {
             let resolved = resolve_input_file(&self.sandbox, &dxf_path)?;
             let doc = parse_dxf_file(&resolved)?;
@@ -309,7 +310,7 @@ impl DxfServer {
     pub fn dxf_query_entities(
         &self,
         Parameters(params): Parameters<DxfQueryEntitiesParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_query_entities", || {
             if let Some(b) = params.bbox
                 && (!b.iter().all(|v| v.is_finite()) || b[0] > b[2] || b[1] > b[3])
@@ -379,17 +380,20 @@ impl DxfServer {
     pub fn dxf_extract_text(
         &self,
         Parameters(params): Parameters<DxfExtractTextParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_extract_text", || {
             let resolved = resolve_input_file(&self.sandbox, &params.dxf_path)?;
             let doc = parse_dxf_file(&resolved)?;
 
             let layer_lc = params.layer.as_deref().map(str::to_ascii_lowercase);
             let case_sensitive = params.case_sensitive.unwrap_or(false);
-            let needle_lc = params
-                .contains
-                .as_deref()
-                .map(|s| if case_sensitive { s.to_string() } else { s.to_ascii_lowercase() });
+            let needle_lc = params.contains.as_deref().map(|s| {
+                if case_sensitive {
+                    s.to_string()
+                } else {
+                    s.to_ascii_lowercase()
+                }
+            });
 
             let mut truncated_values = 0usize;
             let filtered: Vec<TextRecord> = doc
@@ -445,7 +449,7 @@ impl DxfServer {
     pub fn dxf_query_layers(
         &self,
         Parameters(params): Parameters<DxfQueryLayersParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_query_layers", || {
             let resolved = resolve_input_file(&self.sandbox, &params.dxf_path)?;
             let doc = parse_dxf_file(&resolved)?;
@@ -469,7 +473,7 @@ impl DxfServer {
     pub fn dxf_export_slice(
         &self,
         Parameters(params): Parameters<DxfExportSliceParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_export_slice", || {
             if !params.bbox.iter().all(|v| v.is_finite())
                 || params.bbox[0] > params.bbox[2]
@@ -510,7 +514,7 @@ impl DxfServer {
     #[tool(
         description = "Mutating tool: convert DXF 3DFACE entities into a welded `.2dm` or `.obj` surface mesh under `<workspace>/outputs/<output_name>`. Welds coincident XY vertices, guards against vertical Z steps, orients faces CCW, removes duplicates/degenerates, and maps layers to materials."
     )]
-    pub fn dxf_to_mesh(&self, Parameters(params): Parameters<DxfToMeshParams>) -> String {
+    pub fn dxf_to_mesh(&self, Parameters(params): Parameters<DxfToMeshParams>) -> Envelope {
         run_envelope("dxf_to_mesh", || {
             let weld_tol = params.weld_tolerance.unwrap_or(0.001);
             let max_z_step = params.max_z_step.unwrap_or(0.05);
@@ -552,7 +556,7 @@ impl DxfServer {
     #[tool(
         description = "Mutating tool: compute a 3D centreline between two DXF polylines (on `layer_a` and `layer_b`) using normalized arc-length or perpendicular pairing, interpolating XYZ and reporting width stats & pairing crossings. Writes a NEW 3D DXF under `<workspace>/outputs/<output_name>`."
     )]
-    pub fn dxf_centerline(&self, Parameters(params): Parameters<DxfCenterlineParams>) -> String {
+    pub fn dxf_centerline(&self, Parameters(params): Parameters<DxfCenterlineParams>) -> Envelope {
         run_envelope("dxf_centerline", || {
             let method = params.method.as_deref().unwrap_or("arc_length");
             let ratio = params.ratio.unwrap_or(0.5);
@@ -601,7 +605,7 @@ impl DxfServer {
     pub fn dxf_labels_to_3d(
         &self,
         Parameters(params): Parameters<DxfLabelsTo3dParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("dxf_labels_to_3d", || {
             let max_dist = params.max_distance.unwrap_or(2.0);
             if !max_dist.is_finite() || max_dist <= 0.0 {
@@ -731,11 +735,10 @@ mod tests {
         assert!(dir.join("outputs/road_only.dxf").is_file());
 
         // Verify exported DXF parses cleanly back through dxf_summary
-        let resumm: Value =
-            serde_json::from_str(&srv.dxf_summary(Parameters(DxfSummaryParams {
-                dxf_path: "outputs/road_only.dxf".to_string(),
-            })))
-            .unwrap();
+        let resumm: Value = serde_json::from_str(&srv.dxf_summary(Parameters(DxfSummaryParams {
+            dxf_path: "outputs/road_only.dxf".to_string(),
+        })))
+        .unwrap();
         assert_eq!(resumm["ok"], true);
         assert_eq!(resumm["data"]["total_entities"], 1);
 

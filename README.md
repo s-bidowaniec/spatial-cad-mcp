@@ -101,7 +101,7 @@ server. `cad-sandbox` is the Rust twin of the Python sandbox and is shared by al
 
 - Compact, deterministic, context-safe responses; large data is paginated (limit cap: 200).
 - Read-only tools are separate from mutating tools; mutators (`dxf_export_slice`, `gis_export_bbox`,
-  `hdm_export_slice`, `mesh_slice_bbox`, `mesh_improve_flips`) always write a **new** file under
+  `hdm_export_slice`, `cadmesh_slice_bbox`, `cadmesh_improve_flips`) always write a **new** file under
   `<workspace>/outputs` and return a structured diff - never modify inputs.
 - All paths resolve inside `MCP_CAD_WORKSPACE_ROOT`; `..` traversal, outside-absolute paths and
   symlink escapes are rejected with machine-readable error codes.
