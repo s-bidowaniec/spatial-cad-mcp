@@ -1,5 +1,5 @@
 schema_version = "repo-standard-config/1"
-standard_version = "1.0.0rc10"
+standard_version = "1.0.0rc11"
 profile = "mixed"
 capabilities = ["mcp"]
 python_floor = "3.11"
@@ -10,6 +10,8 @@ license_profile = "GPL-3.0-or-later"
 env_prefix = "MCP_CAD"
 mcp_prefix = "cadmesh_"
 agents_max_lines = 120
+forge = "github"
+review_policy = "model-record"
 
 [checks]
 legacy_baseline = ".standard/baseline.json"
