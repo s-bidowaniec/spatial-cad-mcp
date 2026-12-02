@@ -14,14 +14,14 @@
 
 <!-- Exact commands actually executed and their results, e.g. `just check` -> pass. For behavior changes: the test that was RED before and GREEN after. Do not claim evidence you did not produce. -->
 
-## Review record (behavioral changes)
+## Review record
 
 - Implementing model:
-- Reviewing model (must differ):
+- Reviewing model: pending
 - Reviewed head SHA:
 - Findings and resolution:
 
-The review gate is satisfied only by a maintainer approval or attestation of the head SHA, not by editing this section.
+Record the independent review by a different model and the exact PR head SHA it reviewed.
 
 ## Checklist
 

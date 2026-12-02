@@ -11,7 +11,7 @@ Humans and coding agents follow the same process. Agents should also read [AGENT
 5. **Test first, then code** ([docs/tdd.md](docs/tdd.md)). Follow the [coding style](docs/coding-style.md).
 6. **Verify.** `just check` must pass. CI runs the same recipes on Linux and Windows.
 7. **Open a PR** using the template. Link the issue (`Closes #N`), state the contract impact, and paste the verification commands and results. Set `status:review`.
-8. **Review and merge.** At least one review by someone other than the author (a different agent session counts as a different author only if it did not write the change). Changes to shared contracts also need the contract owner's approval. Squash-merge after CI is green.
+8. **Review and merge.** Get an independent review by a different model and record the reviewed head SHA in the PR. Follow the repository's [review policy](docs/github-governance.md#merging) and squash-merge after the required checks pass.
 9. **Release the claim** and close the issue with a link to the evidence.
 
 ## Decisions
