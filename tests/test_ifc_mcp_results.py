@@ -42,3 +42,21 @@ def test_path_traversal_sets_is_error(workspace: Path) -> None:
     result = _call("ifc_summary", {"ifc_path": "../outside.ifc"})
     assert result.isError is True
     assert result.structuredContent["ok"] is False
+
+
+def test_text_content_equals_structured_content(workspace: Path) -> None:
+    """Parsed text content and structuredContent are the same JSON document."""
+    import json
+
+    result = _call("ifc_summary", {"ifc_path": "missing.ifc"})
+    assert json.loads(result.content[0].text) == result.structuredContent
+
+
+def test_success_result_is_not_error(workspace: Path) -> None:
+    from conftest import make_ifc_model
+
+    make_ifc_model().write(str(workspace / "model.ifc"))
+    result = _call("ifc_summary", {"ifc_path": "model.ifc"})
+    assert not result.isError
+    assert result.structuredContent["ok"] is True
+    assert result.structuredContent["data"]

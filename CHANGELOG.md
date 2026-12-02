@@ -14,9 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Failed tool calls set `isError: true`.
-- `cadctl sandbox-check` exits with code 4 when the path is refused.
-- `mcp-ifc` requires `mcp>=1.10`.
+- `cadctl sandbox-check` exits non-zero when the path is refused.
+- `mcp-ifc` requires `mcp>=1.19` (earlier SDKs drop `isError` from returned results).
+- `cadctl sandbox-check` exit codes: 0 allowed, 2 workspace not configured, 4 policy refusal.
 
 ### Deprecated
 
-- `mesh_*` tool names (aliases of `cadmesh_*`); removed in the next release.
+- `mesh_*` tool names (aliases of `cadmesh_*`); kept for at least one release and 90 days.

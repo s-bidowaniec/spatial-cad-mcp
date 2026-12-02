@@ -186,6 +186,21 @@ impl Envelope {
             .unwrap_or(false)
     }
 
+    /// Replace `meta.tool` with the name the caller actually requested
+    /// (used by deprecated aliases so hosts see the name they invoked).
+    #[must_use]
+    pub fn with_tool(self, tool: &str) -> Self {
+        match serde_json::from_str::<Value>(&self.0) {
+            Ok(mut value) => {
+                if let Some(meta) = value.get_mut("meta").and_then(Value::as_object_mut) {
+                    meta.insert("tool".to_string(), json!(tool));
+                }
+                Self(value.to_string())
+            }
+            Err(_) => self,
+        }
+    }
+
     /// Convert into an MCP tool result (`structuredContent`, `isError` on failure).
     pub fn into_result(self) -> CallToolResult {
         match serde_json::from_str::<Value>(&self.0) {

@@ -49,8 +49,20 @@ struct SandboxCheckResult {
     resolved_path: Option<String>,
 }
 
-/// Exit code of `sandbox-check` when the path is refused (`"ok": false`).
+/// Exit code when the sandbox policy refuses the path (traversal, outside the workspace).
 const EXIT_POLICY_REFUSED: u8 = 4;
+/// Exit code when the workspace is not configured or invalid (setup problem, not a refusal).
+const EXIT_NOT_CONFIGURED: u8 = 2;
+
+/// Map a sandbox error code to the `sandbox-check` exit code.
+fn exit_code_for(code: &str) -> u8 {
+    match code {
+        "workspace_not_configured" | "workspace_root_missing" | "workspace_root_not_dir" => {
+            EXIT_NOT_CONFIGURED
+        }
+        _ => EXIT_POLICY_REFUSED,
+    }
+}
 
 fn main() -> Result<ExitCode> {
     match Cli::parse() {
@@ -79,7 +91,8 @@ fn main() -> Result<ExitCode> {
             };
             println!("{}", serde_json::to_string(&result)?);
             if !result.ok {
-                return Ok(ExitCode::from(EXIT_POLICY_REFUSED));
+                let code = result.code.as_deref().unwrap_or_default();
+                return Ok(ExitCode::from(exit_code_for(code)));
             }
         }
     }

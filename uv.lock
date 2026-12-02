@@ -435,7 +435,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "ifcopenshell", specifier = ">=0.8.0,<0.9" },
-    { name = "mcp", specifier = ">=1.10,<2" },
+    { name = "mcp", specifier = ">=1.19,<2" },
     { name = "mcp-cad-core", editable = "shared/mcp_cad_core" },
 ]
 

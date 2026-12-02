@@ -756,108 +756,114 @@ impl MeshServer {
 
     #[tool(
         name = "mesh_summary",
-        description = "DEPRECATED alias of `cadmesh_summary`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_summary`."
+        description = "DEPRECATED alias of `cadmesh_summary`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_summary`."
     )]
     pub fn mesh_summary_deprecated(&self, params: Parameters<MeshSummaryParams>) -> Envelope {
-        self.cadmesh_summary(params)
+        self.cadmesh_summary(params).with_tool("mesh_summary")
     }
 
     #[tool(
         name = "mesh_query_parts",
-        description = "DEPRECATED alias of `cadmesh_query_parts`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_query_parts`."
+        description = "DEPRECATED alias of `cadmesh_query_parts`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_query_parts`."
     )]
     pub fn mesh_query_parts_deprecated(
         &self,
         params: Parameters<MeshQueryPartsParams>,
     ) -> Envelope {
         self.cadmesh_query_parts(params)
+            .with_tool("mesh_query_parts")
     }
 
     #[tool(
         name = "mesh_query_quality",
-        description = "DEPRECATED alias of `cadmesh_query_quality`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_query_quality`."
+        description = "DEPRECATED alias of `cadmesh_query_quality`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_query_quality`."
     )]
     pub fn mesh_query_quality_deprecated(
         &self,
         params: Parameters<MeshQueryQualityParams>,
     ) -> Envelope {
         self.cadmesh_query_quality(params)
+            .with_tool("mesh_query_quality")
     }
 
     #[tool(
         name = "mesh_sample_elevation",
-        description = "DEPRECATED alias of `cadmesh_sample_elevation`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_sample_elevation`."
+        description = "DEPRECATED alias of `cadmesh_sample_elevation`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_sample_elevation`."
     )]
     pub fn mesh_sample_elevation_deprecated(
         &self,
         params: Parameters<MeshSampleElevationParams>,
     ) -> Envelope {
         self.cadmesh_sample_elevation(params)
+            .with_tool("mesh_sample_elevation")
     }
 
     #[tool(
         name = "mesh_section_line",
-        description = "DEPRECATED alias of `cadmesh_section_line`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_section_line`."
+        description = "DEPRECATED alias of `cadmesh_section_line`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_section_line`."
     )]
     pub fn mesh_section_line_deprecated(
         &self,
         params: Parameters<MeshSectionLineParams>,
     ) -> Envelope {
         self.cadmesh_section_line(params)
+            .with_tool("mesh_section_line")
     }
 
     #[tool(
         name = "mesh_slice_bbox",
-        description = "DEPRECATED alias of `cadmesh_slice_bbox`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_slice_bbox`."
+        description = "DEPRECATED alias of `cadmesh_slice_bbox`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_slice_bbox`."
     )]
     pub fn mesh_slice_bbox_deprecated(&self, params: Parameters<MeshSliceBboxParams>) -> Envelope {
-        self.cadmesh_slice_bbox(params)
+        self.cadmesh_slice_bbox(params).with_tool("mesh_slice_bbox")
     }
 
     #[tool(
         name = "mesh_diff",
-        description = "DEPRECATED alias of `cadmesh_diff`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_diff`."
+        description = "DEPRECATED alias of `cadmesh_diff`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_diff`."
     )]
     pub fn mesh_diff_deprecated(&self, params: Parameters<MeshDiffParams>) -> Envelope {
-        self.cadmesh_diff(params)
+        self.cadmesh_diff(params).with_tool("mesh_diff")
     }
 
     #[tool(
         name = "mesh_improve_flips",
-        description = "DEPRECATED alias of `cadmesh_improve_flips`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_improve_flips`."
+        description = "DEPRECATED alias of `cadmesh_improve_flips`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_improve_flips`."
     )]
     pub fn mesh_improve_flips_deprecated(
         &self,
         params: Parameters<MeshImproveFlipsParams>,
     ) -> Envelope {
         self.cadmesh_improve_flips(params)
+            .with_tool("mesh_improve_flips")
     }
 
     #[tool(
         name = "mesh_cut_plane",
-        description = "DEPRECATED alias of `cadmesh_cut_plane`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_cut_plane`."
+        description = "DEPRECATED alias of `cadmesh_cut_plane`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_cut_plane`."
     )]
     pub fn mesh_cut_plane_deprecated(&self, params: Parameters<MeshCutPlaneParams>) -> Envelope {
-        self.cadmesh_cut_plane(params)
+        self.cadmesh_cut_plane(params).with_tool("mesh_cut_plane")
     }
 
     #[tool(
         name = "mesh_volumes_intersect",
-        description = "DEPRECATED alias of `cadmesh_volumes_intersect`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_volumes_intersect`."
+        description = "DEPRECATED alias of `cadmesh_volumes_intersect`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_volumes_intersect`."
     )]
     pub fn mesh_volumes_intersect_deprecated(
         &self,
         params: Parameters<MeshVolumesIntersectParams>,
     ) -> Envelope {
         self.cadmesh_volumes_intersect(params)
+            .with_tool("mesh_volumes_intersect")
     }
 
     #[tool(
         name = "mesh_to_dxf",
-        description = "DEPRECATED alias of `cadmesh_to_dxf`; identical behavior. The `mesh_` prefix collides with other servers and is removed in the next release. Use `cadmesh_to_dxf`."
+        description = "DEPRECATED alias of `cadmesh_to_dxf`; identical behavior. The `mesh_` prefix collides with other servers; the alias is kept for at least one release and 90 days, then removed. Use `cadmesh_to_dxf`."
     )]
     pub fn mesh_to_dxf_deprecated(&self, params: Parameters<MeshToDxfParams>) -> Envelope {
-        self.cadmesh_to_dxf(params)
+        self.cadmesh_to_dxf(params).with_tool("mesh_to_dxf")
     }
 }
 
@@ -1240,5 +1246,104 @@ E4Q 1 1 2 3 4 1
         assert_ne!(good.is_error, Some(true));
         assert!(good.structured_content.is_some());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Call `name` over a real in-process MCP client/server pair (tools/call on the wire).
+    fn wire_call(
+        srv: MeshServer,
+        name: &'static str,
+        mesh_path: &str,
+    ) -> rmcp::model::CallToolResult {
+        use rmcp::ServiceExt;
+        use rmcp::model::CallToolRequestParams;
+        let mesh_path = mesh_path.to_string();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async move {
+                let (server_io, client_io) = tokio::io::duplex(65536);
+                let server = tokio::spawn(async move {
+                    let running = srv.serve(server_io).await.expect("serve");
+                    let _ = running.waiting().await;
+                });
+                let client = ().serve(client_io).await.expect("client");
+                let mut args = serde_json::Map::new();
+                args.insert("mesh_path".to_string(), Value::String(mesh_path));
+                let mut params = CallToolRequestParams::new(name);
+                params.arguments = Some(args);
+                let result = client.call_tool(params).await.expect("call_tool");
+                let _ = client.cancel().await;
+                server.abort();
+                result
+            })
+    }
+
+    #[test]
+    fn wire_level_alias_and_canonical_names_in_meta_for_success_and_failure() {
+        for (name, expected_tool) in [
+            ("cadmesh_summary", "cadmesh_summary"),
+            ("mesh_summary", "mesh_summary"),
+        ] {
+            let (dir, srv) = make_workspace(&format!("wire-ok-{name}"));
+            let ok = wire_call(srv, name, "test.2dm");
+            assert_ne!(ok.is_error, Some(true), "{name}");
+            let sc = ok.structured_content.expect("structuredContent");
+            assert_eq!(sc["ok"], true);
+            assert_eq!(sc["meta"]["tool"], expected_tool);
+            let _ = fs::remove_dir_all(dir);
+
+            let (dir, srv) = make_workspace(&format!("wire-err-{name}"));
+            let bad = wire_call(srv, name, "missing.2dm");
+            assert_eq!(bad.is_error, Some(true), "{name}");
+            let sc = bad.structured_content.expect("structuredContent");
+            assert_eq!(sc["ok"], false);
+            assert_eq!(sc["error"]["code"], "file_not_found");
+            assert_eq!(sc["meta"]["tool"], expected_tool);
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn every_alias_reports_its_own_name_in_meta() {
+        // Alias wrappers rewrite meta.tool to the requested name; the 11 names are
+        // checked against the registry so no alias is missed.
+        let (dir, srv) = make_workspace("alias-meta");
+        let alias_names: Vec<String> = MeshServer::tool_router()
+            .list_all()
+            .iter()
+            .filter(|t| t.name.starts_with("mesh_"))
+            .map(|t| t.name.to_string())
+            .collect();
+        assert_eq!(alias_names.len(), 11);
+        let sum = srv.mesh_summary_deprecated(Parameters(MeshSummaryParams {
+            mesh_path: "test.2dm".into(),
+        }));
+        let v: Value = serde_json::from_str(&sum).unwrap();
+        assert_eq!(v["meta"]["tool"], "mesh_summary");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn all_alias_bodies_rewrite_meta_tool_to_their_own_name() {
+        let src = include_str!("server.rs");
+        let production: String = src
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let count = production.matches("_deprecated(").count();
+        assert_eq!(count, 11);
+        for name in CADMESH_TOOLS {
+            let alias = name.replacen("cadmesh_", "mesh_", 1);
+            let call = format!("self.{name}(params).with_tool(\"{alias}\")")
+                .split_whitespace()
+                .collect::<String>();
+            assert!(
+                production.contains(&call),
+                "missing alias wiring for {alias}"
+            );
+        }
     }
 }

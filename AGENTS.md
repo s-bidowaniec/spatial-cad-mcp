@@ -41,8 +41,8 @@ Every tool answers with the standard envelope:
 
 MCP behavior: a failed call (`"ok": false`) is returned with `isError: true`, and every result
 carries the envelope as `structuredContent` (plus the same JSON as text). `cadctl sandbox-check`
-exits 4 when the path is refused. The mesh tools use the `cadmesh_` prefix; the former `mesh_*`
-names remain as deprecated aliases for one release ([docs/migration-v1.md](docs/migration-v1.md)).
+exits 0 allowed, 2 not configured, 4 refused. The mesh tools use the `cadmesh_` prefix; the former `mesh_*`
+names remain as deprecated aliases for at least one release and 90 days ([docs/migration-v1.md](docs/migration-v1.md)).
 
 Base error codes: `workspace_not_configured`, `path_traversal`, `path_outside_workspace`,
 `file_not_found`, `invalid_input`, `cannot_open_ifc` (or format-specific equivalents),
