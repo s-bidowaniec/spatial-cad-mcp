@@ -1,4 +1,5 @@
-# Normalize text to LF; Windows scripts stay CRLF. Managed by repo-standard/1.
+# Normalize text to LF, including PowerShell. Batch and CMD scripts use CRLF.
+# Managed by repo-standard/1.
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf

@@ -8,7 +8,7 @@ uv = "0.9.9"            # design pin; CI installs through astral-sh/setup-uv
 copier = "9.14.1"
 ruff = "0.14.6"
 mypy = "1.18.2"
-pytest = "8.4.2"
+pytest = "9.0.3"
 pre-commit = "4.3.0"
 pip-audit = "2.9.0"
 

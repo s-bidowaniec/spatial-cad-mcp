@@ -24,13 +24,13 @@ issue and an expiry of 2027-01-31:
 - E-CI (#18): `ci.yml` is not yet the rendered standard caller.
 - E-RUST (#17): `rustfmt.toml`, `clippy.toml`, `deny.toml`, pinned `rust-toolchain.toml`.
 - E-PY (#16): Ruff `extend`, strict mypy and exact tool pins.
-- E-TOOLS (#18): `justfile`, pre-commit, `tools/check_*.py` wrappers and `scripts/setup_labels.py`
+- E-TOOLS (#18): `justfile`, pre-commit and `scripts/setup_labels.py` (the `tools/check_*.py` wrappers are managed since rc12)
   (its inline `noqa` comments trip RUF100 here because the shared Ruff file is not extended).
 - Layout note: `python_layout = "python/src"` is the value the standard schema requires. The real
   Python sources live in `packages/mcp-ifc/src/mcp_ifc` and `shared/mcp_cad_core/src/mcp_cad_core`;
   the standard cannot describe a multi-package layout yet (tracked with E-PY).
 - E-NAMES (#19): format-group tool prefixes cannot be declared in the standard configuration yet.
-- E-DOCLINK (#18): the managed contract links `tools/check_no_data.py`, which is not adopted.
+- E-DOCLINK (#18) was removed in rc12: `tools/check_no_data.py` is now present, so the link resolves.
 
 Data, secret and path findings (STD-030) are fixed, never waived. Owner approval of these exceptions is
 pending the owner's review of PR #15.

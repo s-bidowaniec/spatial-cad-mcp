@@ -12,7 +12,7 @@
     "msg": { "type": "string", "description": "Optional human-readable text." },
     "run_id": { "type": "string", "description": "Correlation id shared by all records of one invocation; propagated to child processes via <PREFIX>_RUN_ID." },
     "error_code": { "type": "string", "pattern": "^E_[A-Z][A-Z0-9_]*$" },
-    "duration_ms": { "type": "number", "minimum": 0 }
+    "duration_ms": { "type": "integer", "minimum": 0 }
   },
   "additionalProperties": true
 }

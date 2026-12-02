@@ -1,4 +1,4 @@
-<!-- Managed by agent-repo-template 1.0.0rc11. Do not edit; request changes upstream. -->
+<!-- Managed by agent-repo-template 1.0.0rc12. Do not edit; request changes upstream. -->
 # Platform contract v1
 
 This contract lets tools in separate repositories, written in Python or Rust, work together and stay predictable for LLM agents.
@@ -72,7 +72,7 @@ Tools that are forked into another repository MUST become a dependency or be rem
 | `error.hint` | The next step for the caller, or `""`. |
 | `error.retryable` | `true` only if repeating the identical request may succeed (timeouts, unavailable dependency, a lock that was released). |
 | `error.context` | Optional. Safe machine-readable diagnostics: `field`, `path`, `offset`, `limit`, `actual`, and the tail of an external tool's stderr (redacted, at most 4 KiB). |
-| `meta.duration_ms` | A non-negative integer. It is excluded from any hash of the result. |
+| `meta.duration_ms` | Elapsed time in whole milliseconds, as a non-negative integer. It is excluded from any hash of the result. |
 | `meta.truncated` | `true` if any list or diagnostic in `data` or `error` was cut. |
 
 **Canonical serialization.** Keys are sorted. Separators are compact (`,` and `:`). Non-ASCII characters are written as-is, not escaped. NaN and infinity are not allowed.
@@ -153,6 +153,7 @@ Identical results therefore give identical bytes in both languages.
 - **Format.** Logs go to stderr as JSON lines ([schema](../schemas/log-record.v1.schema.json)), one object per line, with keys sorted.
 - **Required fields.** `ts` (UTC RFC 3339 with milliseconds and `Z`), `level` (`debug|info|warning|error`), `logger` (tool name), `event` (a stable snake/dot name such as `backup.upload_failed`) and `run_id`.
 - **Optional fields.** `msg`, `error_code`, `duration_ms`, and domain fields with unit-bearing names (`size_bytes`, `elapsed_ms`).
+- **Duration.** When present, `duration_ms` is elapsed time in whole milliseconds, as a non-negative integer.
 - **Level.** Set with `<PREFIX>_LOG_LEVEL`; the default is `warning` for CLIs and `info` for daemons.
   `<PREFIX>_LOG_FORMAT=text` MAY switch to human-readable output when stderr is a TTY. No ANSI colors when it is not a TTY (journald, files, pipes).
 - **Correlation.** `run_id` is read from `<PREFIX>_RUN_ID` (or the organization-wide `<ORG>_RUN_ID`) and generated if absent. A tool passes it to every child process it starts, so one agent request can be followed across tools.
