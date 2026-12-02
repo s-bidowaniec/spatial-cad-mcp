@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Entry point for coding agents and humans. Keep this file under 120 lines; detail lives in [docs/agent-guide.md](docs/agent-guide.md).
-Standard: **repo-standard/1.0.0rc9**, runtime contract **platform-contract/1** ([docs/PLATFORM_CONTRACT.md](docs/PLATFORM_CONTRACT.md)). Profile and capabilities: [.repo-standard.toml](.repo-standard.toml). Active exceptions: [.standard/exceptions.toml](.standard/exceptions.toml) with [ADR 0001](docs/adr/0001-standard-adoption-exceptions.md).
+Standard: **repo-standard/1.0.0rc10**, runtime contract **platform-contract/1** ([docs/PLATFORM_CONTRACT.md](docs/PLATFORM_CONTRACT.md)). Profile and capabilities: [.repo-standard.toml](.repo-standard.toml). Active exceptions: [.standard/exceptions.toml](.standard/exceptions.toml) with [ADR 0001](docs/adr/0001-standard-adoption-exceptions.md).
 
 ## Purpose
 
@@ -23,7 +23,7 @@ Standard: **repo-standard/1.0.0rc9**, runtime contract **platform-contract/1** (
 | Python checks | `uv run pytest` and `uv run ruff check . && uv run ruff format --check .` |
 | Rust checks | `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` |
 | Inspect an IFC file | `cargo run -p cadctl -- inspect path/to/model.ifc --top 10` |
-| Standard conformance | `uvx --from "git+https://github.com/s-bidowaniec/agent-repo-template.git@faf71179cacce85397ceb6210a301edb4b8ec92e" repo-standard check --root . --repo spatial-cad-mcp --format text` |
+| Standard conformance | `uvx --from "git+https://github.com/s-bidowaniec/agent-repo-template.git@a7aa56d8bc2c3620ee8349742af5a13ad60b79b1" repo-standard check --root . --repo spatial-cad-mcp --format text` |
 
 The shared `just` recipes of the standard are not adopted yet (see the exceptions). Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
 

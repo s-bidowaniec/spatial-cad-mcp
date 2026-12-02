@@ -16,11 +16,20 @@ New issues get type, priority and area. `status:ready` is set only after the [De
 
 ## Merging
 
-- Merge through a PR after green CI (Linux and Windows) and at least one review independent of the author.
+- With the default `review_policy = "model-record"`, agents may squash-merge their own PRs
+  on GitHub and Forgejo after an independent review by a different model and green required
+  checks. Fill in `Implementing model:`, `Reviewing model:` and `Reviewed head SHA:` under
+  `## Review record` in the description. Replace `pending` with the reviewing model once
+  the review is complete. After a push, review the new head and update the record.
+- With `review_policy = "owner-approval"`, get a maintainer's approval on the current head
+  or a maintainer PR comment `review-attested: <head SHA>`. On GitHub an approval starts a
+  new run. On Forgejo, or after an attestation comment, rerun `review / gate`.
 - Shared contract changes also need the contract owner's approval.
 - Squash-merge; the PR title becomes the commit subject.
 - On close, remove the active status label and link the evidence (PR, report or ADR).
 
 ## Branch protection (recommended settings)
 
-Require PRs for `main`, require status checks `python`, `rust`, `gitleaks`, require linear history, disallow force pushes.
+Require PRs for `main`, linear history, and the `standard / conformance`, `quality / gate`
+and `review / gate` checks. Disallow force pushes. Use zero required platform approvals for
+`model-record` so eligible agents can merge once the checks pass.
