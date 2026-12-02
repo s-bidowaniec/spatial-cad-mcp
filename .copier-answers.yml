@@ -1,5 +1,5 @@
 # Managed by Copier; do not edit by hand.
-_commit: v1.0.0rc10
+_commit: v1.0.0rc11
 _src_path: https://github.com/s-bidowaniec/agent-repo-template.git
 adopt_existing: true
 capabilities:
@@ -16,6 +16,6 @@ python_floor: '3.11'
 python_import: spatial_cad_mcp
 python_layout: python/src
 review_policy: model-record
-standard_sha: a7aa56d8bc2c3620ee8349742af5a13ad60b79b1
-standard_version: 1.0.0rc10
+standard_sha: d8e165b088ef1e0c857764486f34269369491d62
+standard_version: 1.0.0rc11
 visibility: public
