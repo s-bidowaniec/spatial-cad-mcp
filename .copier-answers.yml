@@ -1,0 +1,19 @@
+# Managed by Copier; do not edit by hand.
+_commit: v1.0.0rc9
+_src_path: https://github.com/s-bidowaniec/agent-repo-template.git
+adopt_existing: true
+capabilities:
+- mcp
+description: MCP servers for CAD, BIM and GIS data, built for AI-to-AI use
+env_prefix: MCP_CAD
+license_profile: GPL-3.0-or-later
+mcp_prefix: cadmesh_
+owner: s-bidowaniec
+profile: mixed
+project_slug: spatial-cad-mcp
+python_floor: '3.11'
+python_import: spatial_cad_mcp
+python_layout: python/src
+standard_sha: faf71179cacce85397ceb6210a301edb4b8ec92e
+standard_version: 1.0.0rc9
+visibility: public

@@ -1,0 +1,86 @@
+schema_version = "repo-standard-exceptions/1"
+
+[[exceptions]]
+id = "E-CI"
+rules = ["STD-001.drift"]
+paths = [".github/workflows/ci.yml"]
+rationale = "ci.yml keeps the repository's own jobs (pinned, locked, gitleaks and quality gate added) instead of the standard caller."
+issue = "#18"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "quality / gate and standard / conformance run on every PR."
+removal_criteria = "ci.yml equals the rendered standard caller and the reusable Python and Rust workflows run green."
+
+[[exceptions]]
+id = "E-RUST"
+rules = ["STD-001.drift", "STD-001.managed-missing", "STD-010.missing-file"]
+paths = ["rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "deny.toml"]
+rationale = "Legacy Rust code is not formatted or Clippy-clean under the standard configuration; clippy runs without -D warnings."
+issue = "#17"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "ci.yml runs cargo check, clippy and test with --locked."
+removal_criteria = "cargo fmt --check, cargo clippy -D warnings and cargo deny check pass in CI with the managed files."
+
+[[exceptions]]
+id = "E-PY"
+rules = ["STD-020.mypy-strict", "STD-020.ruff-extend", "STD-020.tool-pin"]
+paths = ["pyproject.toml"]
+rationale = "The shared Ruff selection, strict mypy and exact pins need a per-finding legacy baseline that the checker does not provide yet."
+issue = "#16"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "ci.yml runs ruff check, ruff format --check and pytest."
+removal_criteria = "pyproject.toml extends .standard/ruff.toml, mypy strict passes or findings are baselined, tools pinned exactly."
+
+[[exceptions]]
+id = "E-TOOLS"
+rules = ["STD-001.managed-missing", "STD-010.missing-file"]
+paths = [".pre-commit-config.yaml", "justfile", "tools/check_docs.py", "tools/check_no_data.py", "scripts/setup_labels.py"]
+rationale = "These files need repo-standard as a locked development dependency, the shared just recipes, or a Ruff selection that this repository does not use yet."
+issue = "#18"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "The standard conformance workflow runs the checker without a local dependency."
+removal_criteria = "The files are rendered and just check passes."
+
+[[exceptions]]
+id = "E-NAMES"
+rules = ["STD-050.mcp-name"]
+paths = ["(sources)"]
+rationale = "Format-group tools (ifc_) are valid but the standard configuration cannot declare extra prefixes yet."
+issue = "#19"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "The mcp-ifc and mcp-mesh servers are covered by tool registry snapshot tests; mcp-dxf, mcp-gis and mcp-hdm are not yet, and adding snapshots for them is part of the removal criteria."
+removal_criteria = "Extra prefixes are declared in .repo-standard.toml and registry snapshot tests exist for mcp-dxf, mcp-gis and mcp-hdm."
+
+[[exceptions]]
+id = "E-DOCLINK"
+rules = ["STD-010.docs-link"]
+paths = ["docs/PLATFORM_CONTRACT.md"]
+rationale = "The managed contract links tools/check_no_data.py, which is not adopted (see E-TOOLS)."
+issue = "#18"
+adr = "docs/adr/0001-standard-adoption-exceptions.md"
+owner = "s-bidowaniec"
+approval = "pending owner review of PR #15"
+start = "2026-12-02"
+expiry = "2027-01-31"
+compensating_check = "Link check passes for every other document."
+removal_criteria = "tools/check_no_data.py is adopted."
+
