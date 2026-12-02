@@ -17,7 +17,7 @@ use crate::hdm::{
     HdmFormat, HdmSummary, ProfilePayload, SeriesPoint, SeriesStats, export_timeseries_csv,
     query_profiles, query_timeseries, summarize_hdm,
 };
-use cad_envelope::{ToolError, paginate, resolve_input_file, run_envelope};
+use cad_envelope::{Envelope, ToolError, paginate, resolve_input_file, run_envelope};
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{schemars, tool, tool_router};
@@ -145,7 +145,7 @@ impl HdmServer {
     pub fn hdm_summary(
         &self,
         Parameters(HdmSummaryParams { hdm_path }): Parameters<HdmSummaryParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("hdm_summary", || {
             let resolved = resolve_input_file(&self.sandbox, &hdm_path)?;
             let summary = summarize_hdm(&resolved)?;
@@ -159,15 +159,11 @@ impl HdmServer {
     pub fn hdm_query_timeseries(
         &self,
         Parameters(params): Parameters<HdmQueryTimeseriesParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("hdm_query_timeseries", || {
             let resolved = resolve_input_file(&self.sandbox, &params.hdm_path)?;
-            let extracted = query_timeseries(
-                &resolved,
-                &params.series_name,
-                params.node_index,
-                params.xy,
-            )?;
+            let extracted =
+                query_timeseries(&resolved, &params.series_name, params.node_index, params.xy)?;
             let page = paginate(&extracted.points, params.limit, params.offset)?;
             let mut meta = Map::new();
             meta.insert("pagination".to_string(), page.meta_value());
@@ -193,7 +189,7 @@ impl HdmServer {
     pub fn hdm_query_profiles(
         &self,
         Parameters(params): Parameters<HdmQueryProfilesParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("hdm_query_profiles", || {
             let n = params.samples.unwrap_or(50);
             if !(2..=200).contains(&n) {
@@ -227,7 +223,7 @@ impl HdmServer {
     pub fn hdm_export_slice(
         &self,
         Parameters(params): Parameters<HdmExportSliceParams>,
-    ) -> String {
+    ) -> Envelope {
         run_envelope("hdm_export_slice", || {
             let resolved_in = resolve_input_file(&self.sandbox, &params.hdm_path)?;
             let resolved_out = self
@@ -292,17 +288,16 @@ mod tests {
         assert_eq!(ts["ok"], true);
         assert_eq!(ts["data"]["stats"]["count"], 2);
 
-        let prof: Value = serde_json::from_str(&srv.hdm_query_profiles(Parameters(
-            HdmQueryProfilesParams {
+        let prof: Value =
+            serde_json::from_str(&srv.hdm_query_profiles(Parameters(HdmQueryProfilesParams {
                 hdm_path: "net.inp".to_string(),
                 variable: None,
                 time_step: None,
                 start: None,
                 end: None,
                 samples: None,
-            },
-        )))
-        .unwrap();
+            })))
+            .unwrap();
         assert_eq!(prof["ok"], true);
         assert_eq!(prof["data"]["kind"], "swmm_conduits");
         assert_eq!(prof["data"]["conduits"][0]["slope"], 0.01);

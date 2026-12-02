@@ -219,7 +219,7 @@ pub fn query_profiles(
         HdmFormat::SwmmInp => query_swmm_conduit_profile(path),
         HdmFormat::Sms2dm => Err(ToolError::new(
             "invalid_input",
-            "For SMS .2dm elevation profiles, use `mesh_section_line` in mcp-mesh.",
+            "For SMS .2dm elevation profiles, use `cadmesh_section_line` in mcp-mesh.",
         )),
     }
 }
