@@ -10,7 +10,7 @@ classifiers = [
 ]
 dependencies = [
     "ifcopenshell>=0.8.0,<0.9",
-    "mcp>=1.19,<2",
+    "mcp>=1.20,<2",
     "mcp-cad-core",
 ]
 

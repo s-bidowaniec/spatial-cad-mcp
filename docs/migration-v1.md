@@ -3,7 +3,7 @@
 ## `mesh_*` renamed to `cadmesh_*`
 
 The mesh server's tools were prefixed `mesh_`, which collides with other MCP servers
-(OctoMesh and others use the same prefix). They are now `cadmesh_*`:
+(other MCP servers use the same prefix). They are now `cadmesh_*`:
 
 | Old name (deprecated alias) | New name |
 | --- | --- |
@@ -52,10 +52,10 @@ answers `"tool": "mesh_summary"`, a call to `cadmesh_summary` answers `"tool": "
   layer before the tool body runs (malformed or missing arguments, unknown tool name) do not
   pass through these adapters; they keep the SDK's own error shape (a JSON-RPC error or an SDK
   generated `isError` result without our envelope). Consumers must handle both.
-- `mcp-ifc` requires `mcp>=1.19`. Earlier SDKs rebuild a directly returned `CallToolResult`
+- `mcp-ifc` requires `mcp>=1.20`. Earlier SDKs rebuild a directly returned `CallToolResult`
   and lose `isError`. Verified on isolated environments with
-  `tests/probes/mcp_floor_probe.py`: 1.10.0 through 1.18.0 fail, 1.19.0 and later (checked
-  1.20.0, 1.22.0, 1.26.0, 1.30.0) pass. Versions before 1.20 need `pydantic<2.12` to import.
+  `tests/probes/mcp_floor_probe.py`: 1.10.0 through 1.19.0 fail, 1.20.0 and later (checked
+  1.20.0, 1.22.0, 1.26.0, 1.30.0) pass. The floor is 1.20 because 1.19 fails to import with pydantic>=2.12.
 
 ### `cadctl sandbox-check` exit codes
 

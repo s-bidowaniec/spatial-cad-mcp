@@ -1269,7 +1269,28 @@ E4Q 1 1 2 3 4 1
                 });
                 let client = ().serve(client_io).await.expect("client");
                 let mut args = serde_json::Map::new();
-                args.insert("mesh_path".to_string(), Value::String(mesh_path));
+                // Superset of the required arguments of every tool; unknown fields are ignored.
+                for key in [
+                    "mesh_path",
+                    "before_path",
+                    "after_path",
+                    "surface_a_path",
+                    "surface_b_path",
+                ] {
+                    args.insert(key.to_string(), Value::String(mesh_path.clone()));
+                }
+                args.insert("output_name".into(), Value::String("out.dxf".into()));
+                if name.ends_with("cut_plane") {
+                    args.insert(
+                        "points".into(),
+                        serde_json::json!([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+                    );
+                } else {
+                    args.insert("points".into(), serde_json::json!([[0.0, 0.0]]));
+                }
+                args.insert("start".into(), serde_json::json!([0.0, 0.0]));
+                args.insert("end".into(), serde_json::json!([1.0, 1.0]));
+                args.insert("bbox".into(), serde_json::json!([0.0, 0.0, 1.0, 1.0]));
                 let mut params = CallToolRequestParams::new(name);
                 params.arguments = Some(args);
                 let result = client.call_tool(params).await.expect("call_tool");
@@ -1306,9 +1327,8 @@ E4Q 1 1 2 3 4 1
 
     #[test]
     fn every_alias_reports_its_own_name_in_meta() {
-        // Alias wrappers rewrite meta.tool to the requested name; the 11 names are
-        // checked against the registry so no alias is missed.
-        let (dir, srv) = make_workspace("alias-meta");
+        // Invoke all 11 deprecated aliases through the in-process MCP client with a
+        // missing input file, so each one runs through the router and its own wrapper.
         let alias_names: Vec<String> = MeshServer::tool_router()
             .list_all()
             .iter()
@@ -1316,34 +1336,28 @@ E4Q 1 1 2 3 4 1
             .map(|t| t.name.to_string())
             .collect();
         assert_eq!(alias_names.len(), 11);
-        let sum = srv.mesh_summary_deprecated(Parameters(MeshSummaryParams {
-            mesh_path: "test.2dm".into(),
-        }));
-        let v: Value = serde_json::from_str(&sum).unwrap();
-        assert_eq!(v["meta"]["tool"], "mesh_summary");
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn all_alias_bodies_rewrite_meta_tool_to_their_own_name() {
-        let src = include_str!("server.rs");
-        let production: String = src
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap()
-            .split_whitespace()
-            .collect();
-        let count = production.matches("_deprecated(").count();
-        assert_eq!(count, 11);
         for name in CADMESH_TOOLS {
-            let alias = name.replacen("cadmesh_", "mesh_", 1);
-            let call = format!("self.{name}(params).with_tool(\"{alias}\")")
-                .split_whitespace()
-                .collect::<String>();
+            let alias: &'static str =
+                Box::leak(name.replacen("cadmesh_", "mesh_", 1).into_boxed_str());
             assert!(
-                production.contains(&call),
-                "missing alias wiring for {alias}"
+                alias_names.iter().any(|n| n == alias),
+                "{alias} not registered"
             );
+            let (dir, srv) = make_workspace(&format!("alias-{alias}"));
+            let res = wire_call(srv, alias, "missing.2dm");
+            assert_eq!(res.is_error, Some(true), "{alias}");
+            let sc = res
+                .structured_content
+                .unwrap_or_else(|| panic!("{alias}: no structuredContent: {:?}", res.content));
+            assert_eq!(sc["ok"], false, "{alias}");
+            assert_eq!(sc["meta"]["tool"], alias);
+            let _ = fs::remove_dir_all(dir);
+
+            let (dir, srv) = make_workspace(&format!("canon-{name}"));
+            let res = wire_call(srv, name, "missing.2dm");
+            assert_eq!(res.is_error, Some(true), "{name}");
+            assert_eq!(res.structured_content.expect("sc")["meta"]["tool"], name);
+            let _ = fs::remove_dir_all(dir);
         }
     }
 }

@@ -2,7 +2,7 @@
 
 Run against the declared floor of ``mcp-ifc`` (isolated environment, no project)::
 
-    uv run --no-project -p 3.12 --with mcp==1.19.0 --with "pydantic<2.12" \
+    uv run --no-project -p 3.12 --with mcp==1.20.0 --with "pydantic<2.12" \
         python tests/probes/mcp_floor_probe.py
 
 Exit code 0 means ``isError`` and ``structuredContent`` arrive intact. The pydantic

@@ -42,6 +42,7 @@ def test_path_traversal_sets_is_error(workspace: Path) -> None:
     result = _call("ifc_summary", {"ifc_path": "../outside.ifc"})
     assert result.isError is True
     assert result.structuredContent["ok"] is False
+    assert result.structuredContent["error"]["code"] == "path_traversal"
 
 
 def test_text_content_equals_structured_content(workspace: Path) -> None:

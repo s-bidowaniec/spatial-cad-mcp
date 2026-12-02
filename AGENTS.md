@@ -90,7 +90,7 @@ Roadmaps for the scaffold groups: [docs/architecture.md](docs/architecture.md).
 ## Commit conventions
 
 Development is AI-assisted. **Every AI agent signs its commits with its own trailer**, so the
-history shows who did what - the same convention as `s-bidowaniec/DroidOps`:
+history shows who did what:
 
 ```
 Co-Authored-By: Mistral Vibe <noreply@mistral.ai>

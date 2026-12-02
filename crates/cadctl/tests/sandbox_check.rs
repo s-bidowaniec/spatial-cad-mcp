@@ -52,4 +52,6 @@ fn unconfigured_workspace_exits_two() {
         .output()
         .expect("run cadctl");
     assert_eq!(out.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("workspace_not_configured"), "{stdout}");
 }
