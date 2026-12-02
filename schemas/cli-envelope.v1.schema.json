@@ -15,7 +15,7 @@
       "required": ["duration_ms", "truncated"],
       "additionalProperties": false,
       "properties": {
-        "duration_ms": { "type": "number", "minimum": 0 },
+        "duration_ms": { "type": "integer", "minimum": 0 },
         "truncated": { "type": "boolean" }
       }
     }
