@@ -4,6 +4,7 @@
 //! Refuses to start without `MCP_CAD_WORKSPACE_ROOT` set to an existing directory.
 
 mod dataset;
+mod dxf;
 mod server;
 
 use anyhow::Result;
