@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:platform:schema:cli-envelope:1",
   "title": "Machine CLI envelope v1",
-  "$comment": "One strict RFC 8259 JSON object per machine command, UTF-8 without BOM, terminated by a single LF. Explicit --help and --version print plain text and are outside this envelope. Error codes are open (repos extend the shared catalog in error-codes.v1.json); consumers must decide on error.code and the exit code, never on error.message.",
+  "$comment": "One strict RFC 8259 JSON object per machine command, UTF-8 without BOM, terminated by a single LF. Explicit --help and --version print plain text and are outside this envelope. Repositories extend the shared catalog with error-codes.local.json. Consumers decide on error.code and the exit code, never on error.message.",
   "type": "object",
   "required": ["ok", "data", "error", "meta"],
   "additionalProperties": false,

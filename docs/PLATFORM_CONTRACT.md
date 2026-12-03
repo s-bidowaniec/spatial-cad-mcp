@@ -1,4 +1,4 @@
-<!-- Managed by agent-repo-template 1.0.0rc12. Do not edit; request changes upstream. -->
+<!-- Managed by agent-repo-template 1.0.0rc13. Do not edit; request changes upstream. -->
 # Platform contract v1
 
 This contract lets tools in separate repositories, written in Python or Rust, work together and stay predictable for LLM agents.
@@ -33,7 +33,7 @@ Every repository MUST contain:
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, license files | For humans. |
 | `justfile` | The shared task names from [section 10](#10-task-runner). |
 | `docs/index.md`, `docs/adr/` | Navigation and decisions. |
-| `schemas/` | Versioned JSON Schemas this repo owns, plus `error-codes.v1.json` if it adds codes. |
+| `schemas/` | Versioned JSON Schemas and an optional repository-owned `error-codes.local.json`. |
 | `.github/` | Issue forms, PR template, CI workflows, `labels.yml`. |
 | `.gitignore`, `.gitattributes`, `.editorconfig` | Hygiene: LF, UTF-8, no data. |
 
@@ -95,12 +95,21 @@ Identical results therefore give identical bytes in both languages.
 | `5` | Execution failure, limit, or unavailable dependency | `E_EXECUTION`, `E_RESOURCE_LIMIT`, `E_TIMEOUT` (retryable), `E_DEPENDENCY` (retryable) |
 | `130` | Interrupted (SIGINT) | no envelope guaranteed |
 
-[`schemas/error-codes.v1.json`](../schemas/error-codes.v1.json) is the single source of truth. Python and Rust enums MUST be tested against it.
+[`schemas/error-codes.v1.json`](../schemas/error-codes.v1.json) defines the managed codes.
 
-**Domain codes.** A repository MAY add domain codes such as `E_CRS_MISMATCH` or `E_QA_ANGLE`.
-- They are listed in its own `schemas/error-codes.v1.json` under the same structure.
-- Each one is mapped to one of the exit classes above.
-- A code is never reused with a different meaning.
+**Domain codes.** Add repository-owned codes in `schemas/error-codes.local.json`. Use the
+`error-codes/1` schema version and a `codes` object with the managed entry structure.
+Each local code uses exit class 2, 3, 4, or 5 and must be unique across both catalogs.
+Keep the meaning of each published code stable. Conformance validates the merged catalog.
+
+```json
+{
+  "schema_version": "error-codes/1",
+  "codes": {
+    "E_CRS_MISMATCH": {"exit": 2, "retryable": false, "meaning": "Inputs use different coordinate reference systems."}
+  }
+}
+```
 
 **External tools.** A failure of an external program is classified from that program's exit code, never from substrings of its output. For example, a sync tool's "temporary error" becomes `E_DEPENDENCY` with `retryable=true`, and its "not found" becomes `E_NO_DATA`. Any code without a mapping is `E_DEPENDENCY` with `context.exit_code` and `context.stderr_tail`.
 
@@ -249,7 +258,8 @@ Heavy steps (Rust builds, large test suites) MAY run under a memory cap. This te
    - Compare the tool list with a committed snapshot, so a deployed binary that differs from the source is detected.
 4. **External dependency shims.** Wrap each external program (sync tools, solvers, agent CLIs) behind an interface, and test it with a fake executable that emits each documented exit code and stderr.
    The tests cover classification, retry and backoff, partial failure (one bad item, many good ones) and pagination limits (for example, more than 1000 entries in one listing).
-5. **Error catalog.** Each language's error enum is tested against `schemas/error-codes.v1.json`.
+5. **Error catalog.** Test each language's error enum against the managed catalog and any local
+   codes. Python tests can use `repo_standard.error_codes.load_error_catalog(repo_root)`.
 
 ## 12. Adoption levels
 
