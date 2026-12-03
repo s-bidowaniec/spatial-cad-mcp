@@ -2,6 +2,12 @@
 
 The tool index and workspace setup are in the [agent guide](../../docs/agent-guide.md).
 
+## PDF layouts
+
+Use the read-only `gis_inspect_template` tool for printed appearance, geometry and
+layout candidates. See the [PDF layout guide](../../docs/layout-template.md) for
+worker setup and the interchange contract.
+
 ## DXF conversion
 
 Call `gis_summary` before `gis_gpkg_to_dxf` to inspect the feature tables. Provide a

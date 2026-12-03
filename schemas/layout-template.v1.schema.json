@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/s-bidowaniec/spatial-cad-mcp/main/schemas/layout-template.v1.schema.json",
+  "title": "Neutral printed and editable layout template",
+  "type": "object",
+  "required": ["schema_version", "sources", "pages", "assets", "styles", "diagnostics"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "layout-template/1"},
+    "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source"}},
+    "pages": {"type": "array", "items": {"$ref": "#/$defs/page"}},
+    "assets": {"type": "array", "items": {"$ref": "#/$defs/asset"}},
+    "styles": {"type": "array", "items": {"$ref": "#/$defs/style"}},
+    "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+    "relativePath": {"type": "string", "pattern": "^(?!/|[A-Za-z]:|.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\u0000]+$"},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "positive": {"type": "number", "exclusiveMinimum": 0},
+    "nonnegative": {"type": "number", "minimum": 0},
+    "index": {"type": "integer", "minimum": 0},
+    "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+    "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+    "corners": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+    "box": {
+      "description": "Top-left x/y followed by width and height in millimetres.",
+      "type": "array", "minItems": 4, "maxItems": 4,
+      "prefixItems": [{"type": "number"}, {"type": "number"}, {"$ref": "#/$defs/nonnegative"}, {"$ref": "#/$defs/nonnegative"}]
+    },
+    "source": {
+      "type": "object", "required": ["id", "type", "sha256"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"enum": ["pdf", "arcgis_metadata", "manual"]},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "path": {"$ref": "#/$defs/relativePath"},
+        "sheet_id": {"type": "string"},
+        "variant": {"type": "string"},
+        "adapter": {
+          "type": "object", "required": ["name", "version"], "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "engine_version": {"type": "string"}}
+        }
+      }
+    },
+    "provenance": {
+      "type": "object", "required": ["source_id", "locator", "status"], "additionalProperties": false,
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "locator": {
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "properties": {
+            "page": {"type": "integer", "minimum": 1},
+            "object_index": {"type": "integer", "minimum": 1},
+            "record": {"type": "string"},
+            "field": {"type": "string"}
+          }
+        },
+        "status": {"enum": ["observed", "inferred", "unsupported", "unset"]},
+        "confidence": {"$ref": "#/$defs/ratio"}
+      }
+    },
+    "evidence": {
+      "description": "Field-level observations, including competing values. Missing evidence is represented by absence.",
+      "type": "array", "items": {
+        "type": "object", "required": ["property", "provenance"], "additionalProperties": false,
+        "properties": {"property": {"type": "string"}, "value": {}, "provenance": {"$ref": "#/$defs/provenance"}}
+      }
+    },
+    "sourceBox": {
+      "type": "object", "required": ["source_id", "page", "space", "rotation_deg"],
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "page": {"type": "integer", "minimum": 1},
+        "space": {"enum": ["pdf_user_space", "mm"]},
+        "media_box_pt": {"$ref": "#/$defs/corners"},
+        "crop_box_pt": {"$ref": "#/$defs/corners"},
+        "effective_box_pt": {"$ref": "#/$defs/corners"},
+        "user_unit": {"$ref": "#/$defs/positive"},
+        "rotation_deg": {"enum": [0, 90, 180, 270]}
+      },
+      "if": {"properties": {"space": {"const": "pdf_user_space"}}},
+      "then": {"required": ["media_box_pt", "crop_box_pt", "effective_box_pt", "user_unit"]}
+    },
+    "page": {
+      "type": "object", "required": ["id", "size_mm", "origin", "source_box", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "size_mm": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/positive"}},
+        "origin": {"const": "top_left"},
+        "source_box": {"$ref": "#/$defs/sourceBox"},
+        "visible_ink_fraction": {"$ref": "#/$defs/ratio"},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "color": {
+      "type": "object", "required": ["space", "components", "alpha"],
+      "properties": {
+        "space": {"enum": ["srgb", "gray", "cmyk"]},
+        "components": {"type": "array", "items": {"$ref": "#/$defs/ratio"}},
+        "alpha": {"$ref": "#/$defs/ratio"},
+        "width_mm": {"$ref": "#/$defs/nonnegative"}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {"if": {"properties": {"space": {"const": "srgb"}}}, "then": {"properties": {"components": {"minItems": 3, "maxItems": 3}}}},
+        {"if": {"properties": {"space": {"const": "gray"}}}, "then": {"properties": {"components": {"minItems": 1, "maxItems": 1}}}},
+        {"if": {"properties": {"space": {"const": "cmyk"}}}, "then": {"properties": {"components": {"minItems": 4, "maxItems": 4}}}}
+      ]
+    },
+    "text": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["literal"]}, {"required": ["field_ref"]}],
+      "properties": {
+        "literal": {"type": "string"}, "field_ref": {"type": "string"},
+        "baseline_mm": {"$ref": "#/$defs/point"},
+        "font": {"type": ["string", "null"]},
+        "size_pt": {"type": ["number", "null"], "exclusiveMinimum": 0}
+      }
+    },
+    "command": {
+      "type": "object", "required": ["op", "points_mm"], "additionalProperties": false,
+      "properties": {
+        "op": {"enum": ["M", "L", "C", "Z"]},
+        "points_mm": {"type": "array", "items": {"$ref": "#/$defs/point"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"op": {"enum": ["M", "L"]}}}, "then": {"properties": {"points_mm": {"minItems": 1, "maxItems": 1}}}},
+        {"if": {"properties": {"op": {"const": "C"}}}, "then": {"properties": {"points_mm": {"minItems": 3, "maxItems": 3}}}},
+        {"if": {"properties": {"op": {"const": "Z"}}}, "then": {"properties": {"points_mm": {"maxItems": 0}}}}
+      ]
+    },
+    "item": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "type", "box_mm", "rotation_deg", "anchor", "z_order", "provenance"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"enum": ["frame", "line", "path", "grid", "cell", "label", "picture", "legend", "swatch", "scalebar", "north_arrow"]},
+        "parent_id": {"$ref": "#/$defs/id"},
+        "frame_id": {"$ref": "#/$defs/id"},
+        "box_mm": {"$ref": "#/$defs/box"},
+        "rotation_deg": {"type": "number"},
+        "anchor": {"enum": ["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right", "baseline_start"]},
+        "z_order": {"$ref": "#/$defs/index"},
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "path": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/command"}},
+        "stroke": {"$ref": "#/$defs/color"},
+        "fill": {"$ref": "#/$defs/color"},
+        "fill_rule": {"enum": ["nonzero", "even_odd"]},
+        "text": {"$ref": "#/$defs/text"},
+        "asset_id": {"$ref": "#/$defs/id"},
+        "layer_roles": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "label"}}}, "then": {"required": ["text"]}},
+        {"if": {"properties": {"type": {"const": "picture"}}}, "then": {"required": ["asset_id"]}},
+        {"if": {"properties": {"type": {"enum": ["line", "path"]}}}, "then": {"required": ["path"]}}
+      ]
+    },
+    "asset": {
+      "type": "object", "required": ["id", "type", "sha256", "hash_basis", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"enum": ["embedded_image", "image", "vector_artwork"]},
+        "path": {"$ref": "#/$defs/relativePath"},
+        "media_type": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "hash_basis": {"enum": ["file_bytes", "pdf_raw_image_stream"]},
+        "size_px": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}},
+        "provenance": {"$ref": "#/$defs/provenance"}
+      },
+      "if": {"properties": {"hash_basis": {"const": "file_bytes"}}},
+      "then": {"required": ["path"]}
+    },
+    "symbol": {
+      "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["marker", "line", "fill", "raster"]},
+        "color": {"$ref": "#/$defs/color"}, "stroke": {"$ref": "#/$defs/color"},
+        "size_mm": {"$ref": "#/$defs/nonnegative"}
+      }
+    },
+    "style": {
+      "type": "object", "required": ["id", "layer_role", "renderer", "provenance"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "layer_role": {"$ref": "#/$defs/id"},
+        "provenance": {"$ref": "#/$defs/provenance"}, "evidence": {"$ref": "#/$defs/evidence"},
+        "renderer": {
+          "type": "object", "required": ["type"], "additionalProperties": false,
+          "properties": {
+            "type": {"enum": ["single_symbol", "unique_value", "graduated", "classified_raster", "unsupported"]},
+            "field": {"type": ["string", "null"]}, "opacity": {"$ref": "#/$defs/ratio"},
+            "symbol_layers": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+            "no_data": {
+              "type": ["object", "null"], "required": ["behavior"], "additionalProperties": false,
+              "properties": {"behavior": {"enum": ["transparent", "symbol"]}, "value": {"type": ["number", "null"]}, "color": {"$ref": "#/$defs/color"}}
+            },
+            "classes": {"type": "array", "items": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "value": {"type": ["string", "number", "boolean", "null"]},
+                "lower": {"type": ["number", "null"]}, "upper": {"type": ["number", "null"]},
+                "lower_inclusive": {"type": ["boolean", "null"]}, "upper_inclusive": {"type": ["boolean", "null"]},
+                "label": {"type": "string"},
+                "symbol_layers": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
+              }
+            }}
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object", "required": ["code", "message", "provenance"], "additionalProperties": false,
+      "properties": {
+        "code": {"type": "string", "minLength": 1}, "message": {"type": "string"},
+        "target_id": {"$ref": "#/$defs/id"},
+        "provenance": {"$ref": "#/$defs/provenance"}
+      }
+    }
+  }
+}

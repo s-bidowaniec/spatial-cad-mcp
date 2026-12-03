@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from pypdf import PdfWriter
+from pypdf.generic import FloatObject, NameObject
 from reportlab.pdfgen.canvas import Canvas
 
 from .test_stdio import call, connect
@@ -36,6 +38,10 @@ def pdf_layout(tmp_path):
     pdf.drawString(0, 0, "Sample")
     pdf.restoreState()
     pdf.drawImage(str(png), 280, 40, width=20, height=15)
+    pdf.beginForm("test-form")
+    pdf.circle(310, 120, 10)
+    pdf.endForm()
+    pdf.doForm("test-form")
     pdf.linkURL("https://example.invalid/", (0, 0, 12, 12))
     pdf.showPage()
     pdf.setPageRotation(90)
@@ -79,6 +85,8 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert len({item["id"] for item in items}) == len(items)
             assert all(item["provenance"]["source_id"] == source["id"] for item in items)
             assert [item["z_order"] for item in items] == sorted(i["z_order"] for i in items)
+            (frame,) = [item for item in items if item["type"] == "frame"]
+            assert frame["stroke"]["width_mm"] == pytest.approx(0.8 * MM)
             cells = [item for item in items if item["type"] == "cell"]
             assert len(cells) == 4
             assert cells[0]["box_mm"] == pytest.approx([20 * MM, 160 * MM, 60 * MM, 30 * MM])
@@ -99,6 +107,7 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert picture["box_mm"] == pytest.approx([280 * MM, 185 * MM, 20 * MM, 15 * MM])
             assert len(asset["sha256"]) == 64
             assert any(d["code"] == "unsupported_annotation" for d in layout["diagnostics"])
+            assert any(d["code"] == "unsupported_form" for d in layout["diagnostics"])
             assert any(d["code"] == "inferred_cell" for d in layout["diagnostics"])
 
             subset = await call(gis, TOOL, {**args, "limit": 1, "offset": 1})
@@ -121,18 +130,42 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
 
 def test_inspect_pdf_error_envelopes(commands, tmp_path, pdf_layout, monkeypatch):
     monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
-    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.4\nbroken object")
-    (tmp_path / "escape.pdf").symlink_to(tmp_path.parent / "outside.pdf")
-    oversized = tmp_path / "large.pdf"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    pdf_layout.rename(workspace / pdf_layout.name)
+    (workspace / "broken.pdf").write_bytes(b"%PDF-1.4\nbroken object")
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(b"%PDF-1.4\nbroken object")
+    (workspace / "escape.pdf").symlink_to(outside)
+    oversized = workspace / "large.pdf"
     with oversized.open("wb") as stream:
         stream.truncate(33 * 1024 * 1024)
 
     async def verify():
-        async with connect(commands, "mcp-gis", tmp_path) as gis:
+        async with connect(commands, "mcp-gis", workspace) as gis:
             await call(gis, TOOL, {"pdf_path": "broken.pdf"}, "cannot_open_pdf")
             await call(gis, TOOL, {"pdf_path": "large.pdf"}, "pdf_limit_exceeded")
             await call(gis, TOOL, {"pdf_path": "escape.pdf"}, "path_outside_workspace")
             await call(gis, TOOL, {"pdf_path": "../escape.pdf"}, "path_traversal")
             await call(gis, TOOL, {"pdf_path": pdf_layout.name, "page": 4}, "invalid_input")
+
+    asyncio.run(verify())
+
+
+def test_non_default_pdf_user_unit(commands, tmp_path, pdf_layout, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    writer = PdfWriter(clone_from=pdf_layout)
+    writer.pages[1][NameObject("/UserUnit")] = FloatObject(2.5)
+    source = tmp_path / "scaled.pdf"
+    writer.write(source)
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            data = await call(gis, TOOL, {"pdf_path": source.name, "page": 2})
+            (page,) = data["layout"]["pages"]
+            assert page["source_box"]["user_unit"] == 2.5
+            assert page["size_mm"] == pytest.approx([750 * MM, 500 * MM])
+            (line,) = page["items"]
+            assert line["box_mm"] == pytest.approx([50 * MM, 50 * MM, 0, 150 * MM])
 
     asyncio.run(verify())
