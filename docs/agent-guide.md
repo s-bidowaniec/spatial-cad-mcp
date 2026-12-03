@@ -15,7 +15,8 @@ exits 0 allowed, 2 not configured, 4 refused. The mesh tools use the `cadmesh_` 
 names remain as deprecated aliases for at least one release and 90 days ([migration-v1.md](migration-v1.md)).
 
 Base error codes: `workspace_not_configured`, `path_traversal`, `path_outside_workspace`,
-`file_not_found`, `invalid_input`, `cannot_open_ifc` (or format-specific equivalents),
+`file_not_found`, `unsupported_format` (Rust format readers), `invalid_input`,
+`cannot_open_ifc` (or format-specific equivalents),
 `not_implemented` (scaffold tools), `internal_error` (`retryable: true`).
 
 Lists are bounded (limit cap 200, `meta.limit_clamped_to` when clamped); long values are
@@ -94,6 +95,7 @@ commit. Human commits carry no trailer. Test and docs commits follow the same ru
   cargo check --workspace; cargo test --workspace
   cargo run -p cadctl -- inspect path/to/model.ifc --top 10
   ```
+- The pytest stdio qualification tests need Cargo to build the four Rust servers.
 - Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
   No tool can touch anything outside that root (see [security.md](security.md)).
 - Client config (any MCP host): copy from [examples/mcp.json](../examples/mcp.json);

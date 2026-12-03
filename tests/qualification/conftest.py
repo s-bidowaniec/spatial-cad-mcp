@@ -2,27 +2,24 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+RUST_SERVERS = ("mcp-dxf", "mcp-gis", "mcp-hdm", "mcp-mesh")
 
 
 @pytest.fixture(scope="session")
-def commands() -> dict[str, str]:
+def commands() -> dict[str, list[str]]:
     build = subprocess.run(
         [
             "cargo",
             "build",
             "--locked",
             "--message-format=json",
-            "--bin",
-            "mcp-dxf",
-            "--bin",
-            "mcp-gis",
-            "--bin",
-            "mcp-mesh",
+            *(arg for name in RUST_SERVERS for arg in ("--bin", name)),
         ],
         cwd=ROOT,
         stdout=subprocess.PIPE,
@@ -30,8 +27,10 @@ def commands() -> dict[str, str]:
         check=True,
         timeout=600,
     )
-    return {
-        item["target"]["name"]: item["executable"]
+    rust_commands = {
+        item["target"]["name"]: [item["executable"]]
         for item in map(json.loads, build.stdout.splitlines())
         if item["reason"] == "compiler-artifact" and item["executable"]
     }
+    assert rust_commands.keys() == set(RUST_SERVERS)
+    return {"mcp-ifc": [sys.executable, "-m", "mcp_ifc.server"], **rust_commands}

@@ -15,7 +15,10 @@ use rmcp::transport::stdio;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let sandbox = WorkspaceSandbox::from_env().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let sandbox = WorkspaceSandbox::from_env().unwrap_or_else(|error| {
+        eprintln!("mcp-dxf: refusing to start: {error}");
+        std::process::exit(2);
+    });
     let service = server::DxfServer::new(sandbox).serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
