@@ -27,6 +27,7 @@ rmcp = { version = "3.11", features = ["server", "macros", "transport-io", "sche
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
 cad-sandbox = { path = "crates/cad-sandbox" }
 cad-envelope = { path = "crates/cad-envelope" }
+tempfile = "3"
 
 [profile.release]
 lto = "thin"

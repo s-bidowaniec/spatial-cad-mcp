@@ -84,7 +84,7 @@ fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
-fn quote_ident(ident: &str) -> String {
+pub(crate) fn quote_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
@@ -227,9 +227,9 @@ fn open_gpkg(path: &Path) -> Result<Connection, ToolError> {
 }
 
 #[derive(Debug, Clone)]
-struct GpkgLayerMeta {
-    table_name: String,
-    geom_col: String,
+pub(crate) struct GpkgLayerMeta {
+    pub(crate) table_name: String,
+    pub(crate) geom_col: String,
     geom_type: String,
     srs_id: Option<i32>,
     epsg: Option<i32>,
@@ -238,7 +238,7 @@ struct GpkgLayerMeta {
     declared_bbox: Option<BBox2D>,
 }
 
-fn load_gpkg_layers(conn: &Connection) -> Result<Vec<GpkgLayerMeta>, ToolError> {
+pub(crate) fn load_gpkg_layers(conn: &Connection) -> Result<Vec<GpkgLayerMeta>, ToolError> {
     let mut stmt = conn
         .prepare(
             "SELECT c.table_name,
@@ -917,7 +917,7 @@ pub fn decode_gpkg_geometry(blob: &[u8]) -> Result<DecodedGeometry, ToolError> {
     let mut cursor = 0usize;
     let mut acc = BBox2Acc::default();
     let mut vcount = 0usize;
-    let (gtype, geojson) = read_wkb(wkb, &mut cursor, &mut acc, &mut vcount).ok_or_else(bad)?;
+    let (gtype, geojson) = read_wkb(wkb, &mut cursor, &mut acc, &mut vcount, 0).ok_or_else(bad)?;
     Ok(DecodedGeometry {
         geom_type: gtype,
         vertex_count: vcount,
@@ -965,6 +965,9 @@ fn read_point_coords(
     if has_m {
         let _ = read_f64(buf, cur, little)?;
     }
+    if x.is_nan() && y.is_nan() && z.is_none_or(f64::is_nan) {
+        return Some(json!([])); // ISO WKB encodes an empty point with NaN ordinates.
+    }
     acc.push(x, y);
     *vcount += 1;
     Some(match z {
@@ -978,7 +981,11 @@ fn read_wkb(
     cur: &mut usize,
     acc: &mut BBox2Acc,
     vcount: &mut usize,
+    depth: usize,
 ) -> Option<(String, Value)> {
+    if depth >= 32 {
+        return None;
+    }
     let byte_order = *buf.get(*cur)?;
     *cur += 1;
     let little = match byte_order {
@@ -1043,7 +1050,7 @@ fn read_wkb(
             let n = read_u32(buf, cur, little)? as usize;
             let mut pts = Vec::with_capacity(n.min(4096));
             for _ in 0..n {
-                let (_, sub) = read_wkb(buf, cur, acc, vcount)?;
+                let (_, sub) = read_wkb(buf, cur, acc, vcount, depth + 1)?;
                 pts.push(sub.get("coordinates").cloned().unwrap_or(Value::Null));
             }
             Some((
@@ -1055,7 +1062,7 @@ fn read_wkb(
             let n = read_u32(buf, cur, little)? as usize;
             let mut lines = Vec::with_capacity(n.min(4096));
             for _ in 0..n {
-                let (_, sub) = read_wkb(buf, cur, acc, vcount)?;
+                let (_, sub) = read_wkb(buf, cur, acc, vcount, depth + 1)?;
                 lines.push(sub.get("coordinates").cloned().unwrap_or(Value::Null));
             }
             Some((
@@ -1067,7 +1074,7 @@ fn read_wkb(
             let n = read_u32(buf, cur, little)? as usize;
             let mut polys = Vec::with_capacity(n.min(4096));
             for _ in 0..n {
-                let (_, sub) = read_wkb(buf, cur, acc, vcount)?;
+                let (_, sub) = read_wkb(buf, cur, acc, vcount, depth + 1)?;
                 polys.push(sub.get("coordinates").cloned().unwrap_or(Value::Null));
             }
             Some((
@@ -1079,7 +1086,7 @@ fn read_wkb(
             let n = read_u32(buf, cur, little)? as usize;
             let mut geoms = Vec::with_capacity(n.min(4096));
             for _ in 0..n {
-                let (_, sub) = read_wkb(buf, cur, acc, vcount)?;
+                let (_, sub) = read_wkb(buf, cur, acc, vcount, depth + 1)?;
                 geoms.push(sub);
             }
             Some((

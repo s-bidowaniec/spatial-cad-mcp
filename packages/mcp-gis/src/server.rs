@@ -15,8 +15,8 @@ use crate::dataset::{
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
 use cad_envelope::{
-    Envelope, MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope,
-    truncate_value,
+    Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
+    run_blocking_envelope, run_envelope, truncate_value,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -39,6 +39,26 @@ impl GisServer {
 pub struct GisSummaryParams {
     /// Path to the GIS dataset (.gpkg, .geojson, .json), relative to MCP_CAD_WORKSPACE_ROOT.
     pub dataset_path: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GpkgToDxfParams {
+    /// Path to a standalone .gpkg dataset, relative to MCP_CAD_WORKSPACE_ROOT.
+    pub dataset_path: String,
+    /// New plain .dxf file name under the workspace outputs directory.
+    pub output_name: String,
+    /// Attribute to use for DXF layer names (default: "layer").
+    /// Falls back to the feature table name when the attribute is missing or empty.
+    pub layer_field: Option<String>,
+}
+
+#[derive(Serialize)]
+struct GpkgToDxfData {
+    dataset_path: String,
+    output_path: String,
+    #[serde(flatten)]
+    report: crate::dxf::ConversionReport,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -159,6 +179,25 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Mutating tool: convert GeoPackage points, lines and polygon rings to DXF, preserving XYZ and using zero for missing Z. Creates a new DXF under outputs. Inspect the input with gis_summary and the result with dxf_summary."
+    )]
+    pub async fn gis_gpkg_to_dxf(&self, Parameters(params): Parameters<GpkgToDxfParams>) -> Envelope {
+        let sandbox = self.sandbox.clone();
+        run_blocking_envelope("gis_gpkg_to_dxf", move || {
+            let input = resolve_input_file(&sandbox, &params.dataset_path)?;
+            let layer_field = params.layer_field.as_deref().unwrap_or("layer");
+            let report = publish_output(&sandbox, &params.output_name, |output| {
+                crate::dxf::write_dxf(&input, output, layer_field)
+            })?;
+            Ok((GpkgToDxfData {
+                dataset_path: params.dataset_path,
+                output_path: format!("outputs/{}", params.output_name),
+                report,
+            }, None))
+        }).await
+    }
+
     #[tool(
         description = "Read-only orientation summary of a GIS vector dataset (.gpkg, .geojson): format, layers, CRS/EPSG, geometry types, feature counts, extents, and CRS-vs-coordinate sanity warnings. Call this first before querying features."
     )]

@@ -10,7 +10,7 @@ use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Default page size when the caller omits `limit`.
@@ -77,6 +77,34 @@ pub fn resolve_input_file(
         ));
     }
     Ok(resolved)
+}
+
+/// Stage a new output inside the workspace and publish it only after the writer succeeds.
+/// The hard link publishes atomically and refuses an existing name even on concurrent calls.
+pub fn publish_output<T>(
+    sandbox: &WorkspaceSandbox,
+    output_name: &str,
+    write: impl FnOnce(&Path) -> Result<T, ToolError>,
+) -> Result<T, ToolError> {
+    let output = sandbox
+        .resolve_output(output_name)
+        .map_err(ToolError::from_sandbox)?;
+    let parent = output.parent().ok_or_else(|| {
+        ToolError::new("internal_error", "No parent directory for the output.")
+    })?;
+    let staging = tempfile::tempdir_in(parent).map_err(|error| {
+        ToolError::new("internal_error", format!("Cannot stage output: {error}"))
+    })?;
+    let staged_file = staging.path().join(output_name);
+    let result = write(&staged_file)?;
+    std::fs::hard_link(&staged_file, &output).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            ToolError::new("output_exists", "Choose a new, unique output name.")
+        } else {
+            ToolError::new("internal_error", format!("Cannot publish output: {error}"))
+        }
+    })?;
+    Ok(result)
 }
 
 /// One deterministic page of results plus metadata.
@@ -286,6 +314,21 @@ where
         Ok((data, meta)) => Envelope(ok_json(tool, &data, meta, started)),
         Err(err) => Envelope(err_json(tool, &err, started)),
     }
+}
+
+/// Run a blocking file conversion while leaving the stdio runtime free to serve other calls.
+pub async fn run_blocking_envelope<T, F>(tool: &'static str, f: F) -> Envelope
+where
+    T: Serialize,
+    F: FnOnce() -> Result<(T, Option<Map<String, Value>>), ToolError> + Send + 'static,
+{
+    let started = Instant::now();
+    tokio::task::spawn_blocking(move || run_envelope(tool, f))
+        .await
+        .unwrap_or_else(|_| {
+            let error = ToolError::new("internal_error", "The file conversion task did not finish.");
+            Envelope(err_json(tool, &error, started))
+        })
 }
 
 #[cfg(test)]

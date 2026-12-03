@@ -48,6 +48,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
   diff/summary: what changed, counts before/after, output path.
 - This discipline means an entire agent session is reproducible: inputs are immutable, outputs
   are additive and inspectable.
+- `dxf_to_gpkg` reports feature counts by geometry type and the assigned SRS.
+  `gis_gpkg_to_dxf` reports feature and entity counts, empty features, and coordinates supplied
+  with Z=0. Both publish a staged file under `outputs/` and return its relative path.
 
 ## 5. Determinism
 

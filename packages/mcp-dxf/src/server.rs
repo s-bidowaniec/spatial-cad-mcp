@@ -15,8 +15,8 @@ use crate::parser::{
     BBox3D, EntityRecord, LayerDetail, TextRecord, export_dxf_slice, parse_dxf_file,
 };
 use cad_envelope::{
-    Envelope, MAX_VALUE_CHARS, ToolError, paginate, resolve_input_file, run_envelope,
-    truncate_value,
+    Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
+    run_blocking_envelope, run_envelope, truncate_value,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -40,6 +40,29 @@ pub struct DxfSummaryParams {
     /// Path to the ASCII DXF file, relative to MCP_CAD_WORKSPACE_ROOT.
     /// Traversal ('..') and symlink escapes outside the workspace are rejected.
     pub dxf_path: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DxfToGpkgParams {
+    /// Path to the ASCII DXF, relative to MCP_CAD_WORKSPACE_ROOT.
+    pub dxf_path: String,
+    /// New plain .gpkg file name under the workspace outputs directory.
+    pub output_name: String,
+    /// Exact DXF layer names, case-insensitive. Omit or pass an empty list for all layers.
+    pub layers: Option<Vec<String>>,
+    /// EPSG code to assign without reprojection. Omit for an undefined Cartesian CRS.
+    pub epsg: Option<i32>,
+    /// Optional WKT1 definition matching the EPSG code when absent from the bundled catalog.
+    pub crs_wkt: Option<String>,
+}
+
+#[derive(Serialize)]
+struct DxfToGpkgData {
+    dxf_path: String,
+    output_path: String,
+    #[serde(flatten)]
+    report: crate::gpkg::ConversionReport,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -256,6 +279,30 @@ struct ExtractTextData {
 
 #[tool_router(server_handler)]
 impl DxfServer {
+    #[tool(
+        description = "Mutating tool: convert linear DXF point, line and polygon geometry to XYZ GeoPackage feature tables, keeping original DXF layer names. Assigns a CRS without reprojection. Creates a new file under outputs. Inspect the input with dxf_summary and the result with gis_summary."
+    )]
+    pub async fn dxf_to_gpkg(&self, Parameters(params): Parameters<DxfToGpkgParams>) -> Envelope {
+        let sandbox = self.sandbox.clone();
+        run_blocking_envelope("dxf_to_gpkg", move || {
+            let input = resolve_input_file(&sandbox, &params.dxf_path)?;
+            let report = publish_output(&sandbox, &params.output_name, |output| {
+                if !output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gpkg")) {
+                    return Err(ToolError::new("unsupported_format", "Use a .gpkg output name."));
+                }
+                crate::gpkg::write_gpkg(
+                    &input, output, params.layers.as_deref().unwrap_or_default(),
+                    params.epsg, params.crs_wkt.as_deref(),
+                )
+            })?;
+            Ok((DxfToGpkgData {
+                dxf_path: params.dxf_path,
+                output_path: format!("outputs/{}", params.output_name),
+                report,
+            }, None))
+        }).await
+    }
+
     #[tool(
         description = "Read-only orientation summary of an ASCII DXF drawing: version, $INSUNITS, top layers, entity counts by type, 3D extents, Z=0 audit, coordinate convention hint, and LibreDWG repair notes. Call this first before querying entities or text."
     )]

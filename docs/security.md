@@ -29,11 +29,12 @@ primary risks:
 
 ### Writes
 
-- The MVP servers are 100% read-only.
-- Mutating tools (roadmap) write only to **new** files under `<root>/outputs/`:
+- Mutating tools write only to **new** files under `<root>/outputs/`:
   `resolve_output` refuses existing names (`output_exists`) and any name containing a
-  directory component (`path_traversal`). Overwrites are structurally impossible, not
-  merely discouraged.
+  directory component (`path_traversal`). It also rejects an outputs directory that resolves
+  outside the workspace.
+- The DXF and GeoPackage converters stage their files inside the output directory and
+  publish with an atomic no-overwrite operation.
 - Rationale: an agent's session stays reproducible and auditable, and a bad prompt can never
   damage the source model.
 

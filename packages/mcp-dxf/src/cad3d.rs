@@ -15,6 +15,7 @@ pub struct DxfLine {
     pub layer: String,
     pub pts: Vec<[f64; 3]>,
     pub closed: bool,
+    pub polygon_ring: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +44,7 @@ pub struct DxfGeometry {
     pub faces: Vec<DxfFace>,
     pub points: Vec<DxfPoint>,
     pub texts: Vec<DxfText>,
+    pub skipped_entities: usize,
 }
 
 fn round3(v: f64) -> f64 {
@@ -55,6 +57,18 @@ fn round4(v: f64) -> f64 {
 
 /// Extract concrete 3D geometry (lines, 3DFACEs, points, texts) from an ASCII DXF file.
 pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
+    extract_geometry(path, None)
+}
+
+/// Read supported linear geometry for exchange, optionally selecting DXF layers.
+pub fn extract_exchange_geometry(path: &Path, layers: &[String]) -> Result<DxfGeometry, ToolError> {
+    extract_geometry(path, Some(layers))
+}
+
+fn extract_geometry(
+    path: &Path,
+    exchange_layers: Option<&[String]>,
+) -> Result<DxfGeometry, ToolError> {
     let raw = std::fs::read(path)
         .map_err(|e| ToolError::new("cannot_open_dxf", format!("Failed to read DXF file: {e}")))?;
     if raw.starts_with(b"AutoCAD Binary DXF") {
@@ -64,25 +78,38 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
         ));
     }
     let (repaired, _) = repair_mesh_counts(&raw);
-    let content = String::from_utf8_lossy(&repaired);
+    let content = if exchange_layers.is_some() {
+        std::str::from_utf8(&repaired)
+            .map_err(|_| bad_exchange_dxf("Save the drawing as a UTF-8 ASCII DXF and retry."))?
+            .into()
+    } else {
+        String::from_utf8_lossy(&repaired)
+    };
     let lines_vec: Vec<&str> = content.lines().collect();
+    if exchange_layers.is_some() && !lines_vec.len().is_multiple_of(2) {
+        return Err(bad_exchange_dxf("The DXF has an incomplete group pair."));
+    }
     let mut pairs: Vec<(i32, &str)> = Vec::with_capacity(lines_vec.len() / 2);
     let mut k = 0;
     while k + 1 < lines_vec.len() {
         if let Ok(code) = lines_vec[k].trim().parse::<i32>() {
             pairs.push((code, lines_vec[k + 1].trim()));
+        } else if exchange_layers.is_some() {
+            return Err(bad_exchange_dxf("The DXF contains an invalid group code."));
         }
         k += 2;
     }
 
     let mut geom = DxfGeometry::default();
     let mut section = String::new();
+    let mut has_entities_section = false;
     let mut i = 0usize;
 
     while i < pairs.len() {
         let (code, val) = pairs[i];
         if code == 0 && val == "SECTION" && i + 1 < pairs.len() && pairs[i + 1].0 == 2 {
             section = pairs[i + 1].1.to_string();
+            has_entities_section |= section == "ENTITIES";
             i += 2;
             continue;
         }
@@ -104,16 +131,43 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
         }
         let slice = &pairs[start..end];
 
-        if etype == "POLYLINE" {
-            let (maybe_line, next_i) = extract_polyline(slice, &pairs, end);
-            if let Some(ln) = maybe_line {
-                geom.lines.push(ln);
-            }
-            i = next_i;
-            continue;
-        }
         if etype == "VERTEX" || etype == "SEQEND" {
             i = end;
+            continue;
+        }
+        let (polyline, next) = if etype == "POLYLINE" {
+            extract_polyline(slice, &pairs, end, exchange_layers.is_some())
+        } else {
+            (None, end)
+        };
+        if let Some(layers) = exchange_layers {
+            let layer = slice.iter().find(|(code, _)| *code == 8).map_or("0", |pair| pair.1);
+            if !layers.is_empty() && !layers.iter().any(|name| name.eq_ignore_ascii_case(layer)) {
+                i = next;
+                continue;
+            }
+            if !is_exchange_entity(etype, slice, &pairs[end..next]) {
+                geom.skipped_entities += 1;
+                i = next;
+                continue;
+            }
+            if pairs[start..next].iter().any(|&(code, value)| {
+                ((10..=38).contains(&code) || code == 42)
+                    && !value.parse::<f64>().is_ok_and(f64::is_finite)
+            }) {
+                return Err(bad_exchange_dxf("A DXF entity has an invalid coordinate."));
+            }
+        }
+        let previous_count = geom.lines.len() + geom.faces.len() + geom.points.len();
+        if etype == "POLYLINE" {
+            if let Some(ln) = polyline {
+                geom.lines.push(ln);
+            } else if exchange_layers.is_some() {
+                return Err(bad_exchange_dxf(
+                    "A DXF polyline is incomplete or has fewer than two vertices.",
+                ));
+            }
+            i = next;
             continue;
         }
 
@@ -142,6 +196,7 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
                         layer,
                         pts: vec![[ax, ay, z0], [bx, by, z1]],
                         closed: false,
+                        polygon_ring: None,
                     });
                 }
             }
@@ -176,12 +231,18 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
                 for p in &mut pts {
                     p[2] = elev;
                 }
+                if exchange_layers.is_some()
+                    && slice.iter().filter(|(code, _)| *code == 10).count() != pts.len()
+                {
+                    return Err(bad_exchange_dxf("A DXF polyline vertex is missing its Y coordinate."));
+                }
                 if pts.len() >= 2 {
                     geom.lines.push(DxfLine {
                         handle,
                         layer,
                         pts,
                         closed,
+                        polygon_ring: None,
                     });
                 }
             }
@@ -202,9 +263,13 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
                     if let (Some(x), Some(y)) = (corner[0], corner[1]) {
                         let pt = [x, y, corner[2].unwrap_or(0.0)];
                         let dup = verts.last().is_some_and(|prev| {
-                            (prev[0] - pt[0]).abs() < 1e-12
-                                && (prev[1] - pt[1]).abs() < 1e-12
-                                && (prev[2] - pt[2]).abs() < 1e-12
+                            if exchange_layers.is_some() {
+                                *prev == pt
+                            } else {
+                                (prev[0] - pt[0]).abs() < 1e-12
+                                    && (prev[1] - pt[1]).abs() < 1e-12
+                                    && (prev[2] - pt[2]).abs() < 1e-12
+                            }
                         });
                         if !dup {
                             verts.push(pt);
@@ -264,16 +329,50 @@ pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
             _ => {}
         }
 
+        if exchange_layers.is_some()
+            && geom.lines.len() + geom.faces.len() + geom.points.len() == previous_count
+        {
+            return Err(bad_exchange_dxf("A DXF entity is missing required vertices."));
+        }
         i = end;
     }
 
+    if exchange_layers.is_some() && (!has_entities_section || pairs.last() != Some(&(0, "EOF"))) {
+        return Err(bad_exchange_dxf("Expected a complete ASCII DXF with an ENTITIES section."));
+    }
     Ok(geom)
+}
+
+fn bad_exchange_dxf(message: &str) -> ToolError {
+    ToolError::new("cannot_open_dxf", message)
+}
+
+fn is_exchange_entity(kind: &str, header: &[(i32, &str)], vertices: &[(i32, &str)]) -> bool {
+    if !matches!(kind, "LINE" | "POINT" | "3DFACE" | "LWPOLYLINE" | "POLYLINE") {
+        return false;
+    }
+    if !matches!(kind, "POLYLINE" | "LWPOLYLINE") {
+        return true;
+    }
+    let flags = header
+        .iter()
+        .find(|(code, _)| *code == 70)
+        .and_then(|(_, value)| value.parse::<i32>().ok())
+        .unwrap_or(0);
+    // Curves, meshes, and tilted object coordinate systems cannot use the linear XYZ reader.
+    flags & (2 | 4 | 16 | 64) == 0
+        && !header.iter().chain(vertices).any(|&(code, value)| match code {
+            42 | 210 | 220 => value.parse::<f64>() != Ok(0.0),
+            230 => value.parse::<f64>() != Ok(1.0),
+            _ => false,
+        })
 }
 
 fn extract_polyline(
     header: &[(i32, &str)],
     all_pairs: &[(i32, &str)],
     mut cursor: usize,
+    exchange: bool,
 ) -> (Option<DxfLine>, usize) {
     let mut handle = String::new();
     let mut layer = "0".to_string();
@@ -290,11 +389,14 @@ fn extract_polyline(
     }
     let closed = (flags & 1) != 0;
     let mut pts = Vec::new();
+    let mut has_sequence_end = false;
+    let mut missing_vertex_coordinate = false;
 
     while cursor < all_pairs.len() {
         if all_pairs[cursor].0 == 0 {
             let kind = all_pairs[cursor].1;
             if kind == "SEQEND" {
+                has_sequence_end = true;
                 cursor += 1;
                 while cursor < all_pairs.len() && all_pairs[cursor].0 != 0 {
                     cursor += 1;
@@ -308,17 +410,21 @@ fn extract_polyline(
                     match all_pairs[cursor].0 {
                         10 => vx = all_pairs[cursor].1.parse().ok(),
                         20 => vy = all_pairs[cursor].1.parse().ok(),
-                        30 => vz = all_pairs[cursor].1.parse().unwrap_or(default_z),
+                        30 if !exchange || flags & 8 != 0 => {
+                            vz = all_pairs[cursor].1.parse().unwrap_or(default_z);
+                        }
                         70 => vf = all_pairs[cursor].1.parse().unwrap_or(0),
                         _ => {}
                     }
                     cursor += 1;
                 }
                 let is_face = (vf & 128) != 0 && (vf & 64) == 0;
-                if !is_face
-                    && let (Some(x), Some(y)) = (vx, vy)
-                {
-                    pts.push([x, y, vz]);
+                if !is_face {
+                    if let (Some(x), Some(y)) = (vx, vy) {
+                        pts.push([x, y, vz]);
+                    } else {
+                        missing_vertex_coordinate = true;
+                    }
                 }
                 continue;
             }
@@ -327,11 +433,23 @@ fn extract_polyline(
         cursor += 1;
     }
 
-    let line = (pts.len() >= 2).then_some(DxfLine {
+    let valid_sequence = !exchange || (has_sequence_end && !missing_vertex_coordinate);
+    let line = (pts.len() >= 2 && valid_sequence).then_some(DxfLine {
         handle,
         layer,
         pts,
         closed,
+        // XDATA associates 3D boundary polylines with their polygon and ring index.
+        polygon_ring: if exchange {
+            header.windows(3).find_map(|groups| match groups {
+                [(1001, "SPATIAL_CAD"), (1000, polygon), (1071, ring)] => {
+                    Some((polygon.parse().ok()?, ring.parse().ok()?))
+                }
+                _ => None,
+            })
+        } else {
+            None
+        },
     });
     (line, cursor)
 }

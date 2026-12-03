@@ -98,14 +98,14 @@ impl WorkspaceSandbox {
         let normalized = raw.to_string_lossy().replace('\\', "/");
         let normalized = Path::new(&normalized);
 
-        if normalized.is_absolute() {
-            // Absolute paths are tolerated only when already inside the root.
-            return self.checked(normalized.to_path_buf());
-        }
         for component in normalized.components() {
             if matches!(component, Component::ParentDir) {
                 return Err(SandboxError::traversal());
             }
+        }
+        if normalized.is_absolute() {
+            // Absolute paths are tolerated only when already inside the root.
+            return self.checked(normalized.to_path_buf());
         }
         self.checked(self.root.join(normalized))
     }
@@ -122,11 +122,11 @@ impl WorkspaceSandbox {
                 "Output file name must be a plain file name without directories or '..'.".to_string(),
             ));
         }
-        let dir = self.root.join("outputs");
+        let dir = self.resolve("outputs")?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| SandboxError::new("internal", format!("Cannot create outputs directory: {e}")))?;
         let target = dir.join(file_name);
-        if target.exists() {
+        if target.symlink_metadata().is_ok() {
             return Err(SandboxError::new(
                 "output_exists",
                 format!("Output file already exists, refusing to overwrite it: {file_name}. Choose a new, unique output name."),

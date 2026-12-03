@@ -12,3 +12,5 @@ cad-sandbox.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rmcp.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
