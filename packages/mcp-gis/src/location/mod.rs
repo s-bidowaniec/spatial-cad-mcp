@@ -22,7 +22,7 @@ pub(super) type ToolData = (Lookup, Option<Map<String, Value>>);
 #[serde(deny_unknown_fields)]
 pub struct LocationParams {
     /// GeoJSON Point, LineString, Polygon, MultiLineString or MultiPolygon geometry.
-    /// Use x/y order (longitude/latitude for geographic CRS). Only XY is used.
+    /// Use x/y order (longitude/latitude for geographic CRS). Geocentric input requires XYZ.
     pub geometry: Value,
     /// Input EPSG code, for example 25832, 2180 or 4326.
     pub crs: u32,

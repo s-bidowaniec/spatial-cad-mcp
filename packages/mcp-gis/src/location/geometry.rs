@@ -1,7 +1,7 @@
 use cad_envelope::ToolError;
 use gdal::{
     spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
-    vector::{Geometry, OGRwkbGeometryType, geometry_type_flatten},
+    vector::{Geometry, OGRwkbGeometryType, geometry_type_flatten, geometry_type_has_z},
 };
 use serde_json::Value;
 
@@ -47,9 +47,8 @@ impl Input {
         if source.len() > 256 * 1024 {
             return Err(resource_limit("The input geometry exceeds 256 KiB."));
         }
-        let mut geometry = Geometry::from_geojson(&source)
+        let geometry = Geometry::from_geojson(&source)
             .map_err(|_| invalid("Supply a valid GeoJSON geometry."))?;
-        geometry.flatten_to_2d();
         if geometry.is_empty() || !geometry.is_valid() {
             return Err(invalid(
                 "Supply a non-empty, valid geometry with finite coordinates.",
@@ -57,6 +56,9 @@ impl Input {
         }
         let crs = spatial_ref(epsg, AxisMappingStrategy::TraditionalGisOrder)
             .map_err(|_| invalid("Use an EPSG code supported by the installed PROJ database."))?;
+        if crs.is_geocentric() && !geometry_type_has_z(geometry.geometry_type()) {
+            return Err(invalid("Geocentric coordinates require X, Y and Z."));
+        }
         Ok(Self {
             geometry,
             crs,
@@ -69,9 +71,10 @@ impl Input {
             .map_err(|_| ToolError::new("E_CONFIG", "A lookup CRS is unavailable in PROJ."))?;
         let transformer = CoordTransform::new(&self.crs, &target)
             .map_err(|_| invalid("Cannot transform the input CRS to the lookup CRS."))?;
-        let projected = self.geometry.transform(&transformer).map_err(|_| {
+        let mut projected = self.geometry.transform(&transformer).map_err(|_| {
             invalid("Cannot project the coordinates. Check their order, CRS and extent.")
         })?;
+        projected.flatten_to_2d();
         let bounds = bounds(&projected);
         if !bounds.iter().all(|coordinate| coordinate.is_finite())
             || !projected.is_valid()

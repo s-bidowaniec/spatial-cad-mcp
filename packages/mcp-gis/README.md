@@ -30,7 +30,8 @@ integer EPSG code. For example, the following arguments look up Weißenfels.
 {"geometry":{"type":"Point","coordinates":[705400,5676900]},"crs":25832}
 ```
 
-Use XY order (longitude, latitude for geographic CRS). The tools use GDAL with
+Use XY order (longitude, latitude for geographic CRS). Geocentric input requires
+XYZ. Intersections use the horizontal geometry after reprojection. The tools use GDAL with
 PROJ and GEOS to reproject and intersect points, lines and polygons. MultiLineString
 and MultiPolygon are supported. Set `country` to `DE` or `PL` to restrict the search.
 With automatic detection, any supported country intersecting the input is reported.

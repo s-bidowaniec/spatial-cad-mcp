@@ -340,6 +340,17 @@ fn polish_point_reprojects_for_prg_and_uses_uldk_for_parcel() {
 }
 
 #[test]
+fn geocentric_input_reprojects_to_a_horizontal_location() {
+    let input = params(
+        json!({"type":"Point","coordinates":[3_654_471.123_832_66,1_403_712.912_888_15,5_018_498.384_107_77]}),
+        4978,
+        None,
+    );
+    let (result, _) = lookup_with(input, true, &polish()).unwrap();
+    assert_eq!(result.parcels.unwrap()[0].parcel.id, "146510_8.0502.1/3");
+}
+
+#[test]
 fn polish_polygon_uses_egib_and_does_not_sample_uldk() {
     let geometry = json!({"type":"Polygon","coordinates":[[
         [637360,486750],[637400,486750],[637400,486770],[637360,486770],[637360,486750]
