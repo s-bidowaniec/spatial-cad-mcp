@@ -14,3 +14,4 @@ One line per active claim. Add yours in the first commit of your branch (or in t
 
 | Issue | Owner (person / agent session) | Status | Branch / worktree | Since |
 | --- | --- | --- | --- | --- |
+| #39 | GPT-6 Codex | in-progress | feat/39-pdf-layout-inspection | 2026-12-04 |
