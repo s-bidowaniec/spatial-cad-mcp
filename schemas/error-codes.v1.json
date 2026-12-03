@@ -1,5 +1,5 @@
 {
-  "$comment": "Shared error-code catalog v1. Single source of truth for code -> exit code. Repos may add codes with the same E_ prefix in their own catalog file, but must not change the exit code or meaning of a code listed here. Python and Rust tests assert that their enums match this file.",
+  "$comment": "Shared error-code catalog v1. Repositories extend it with error-codes.local.json. Test Python and Rust enums against the merged catalog.",
   "schema_version": "error-codes/1",
   "exit_codes": {
     "0": "Success.",

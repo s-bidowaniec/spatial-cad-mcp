@@ -13,9 +13,9 @@ concurrency:
 
 jobs:
   review:
-    uses: s-bidowaniec/agent-repo-template/.github/workflows/reusable-review.yml@f64fbc4134d68deae597124568d79efb2731ba05 # v1.0.0rc12
+    uses: s-bidowaniec/agent-repo-template/.github/workflows/reusable-review.yml@0caa6dd985d56fc4361358f41f6fbc8676f3d2ac # v1.0.0rc13
     with:
-      standard-sha: f64fbc4134d68deae597124568d79efb2731ba05
+      standard-sha: 0caa6dd985d56fc4361358f41f6fbc8676f3d2ac
       review-policy: model-record
     permissions:
       contents: read
