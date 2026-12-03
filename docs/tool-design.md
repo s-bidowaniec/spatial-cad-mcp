@@ -46,6 +46,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - Mutating tools (roadmap) never modify input files. They always write a **new** file under
   `<workspace>/outputs/` (name collision = error, `output_exists`), and return a structured
   diff/summary: what changed, counts before/after, output path.
+- Tools with an optional export, such as `cadmesh_daylight_line`, return the same
+  geometry report in read-only and export calls. The export path is present when requested
+  and follows the same new-file rules.
 - This discipline means an entire agent session is reproducible: inputs are immutable, outputs
   are additive and inspectable.
 - `dxf_to_gpkg` reports feature counts by geometry type and the assigned SRS.

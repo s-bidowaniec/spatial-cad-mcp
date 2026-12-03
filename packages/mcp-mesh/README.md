@@ -40,3 +40,58 @@ Each row contains `station`, `offset`, `x`, `y`, and `z`. A gap has `z: null`.
 Use `limit` (default 50, maximum 200) and `offset` (a zero-based row index) to page
 the table. The response includes the axis `length`, total `sample_count`, and
 pagination metadata.
+
+## Slope daylight lines
+
+`cadmesh_daylight_line` traces first contact with a 2.5D terrain mesh (`.2dm`, `.obj`,
+`.stl`). Inspect the mesh with `cadmesh_summary` first. Supply a directed XYZ polyline and
+horizontal-to-vertical cut and fill ratios, using the same linear units for XYZ.
+
+```json
+{
+  "mesh_path": "terrain.obj",
+  "start_polyline": [[0, 0, 3], [10, 0, 4]],
+  "cut_ratio": 2,
+  "fill_ratio": 3,
+  "direction": "both",
+  "max_distance": 25,
+  "output_name": "catch.dxf"
+}
+```
+
+Each straight segment defines its own graded slope planes. At each station the search
+goes perpendicular to the segment in plan. If the terrain starts above the polyline,
+the cut plane rises toward it. If the terrain starts below, the fill plane descends.
+Coincidence at the start gives a distance of zero. Triangle and slope-plane
+intersections delimit the station intervals, preserving narrow terrain features
+within floating-point precision. At a bend the adjacent segments retain their own
+normals and their contact lines end independently.
+
+`direction` defaults to `both` and also accepts `left` and `right`.
+`max_distance` limits horizontal reach on each side and defaults to 100 mesh units.
+
+The result includes counts of contact and no-contact pieces across all pages.
+`pieces` is ordered by zero-based `segment_index`, left before right, then by
+`station`. Station is measured in plan from the start of the corresponding segment.
+
+- A `span` is a two-vertex contact polyline. Each vertex includes XYZ `point` and
+  horizontal `distance` from the start polyline. If an endpoint is a one-sided limit,
+  its `start_inclusive` or `end_inclusive` flag is false. Contiguous spans on the same
+  segment and side can be joined at a shared, included endpoint.
+- A `point` gives the first contact at an individual station that the adjacent spans
+  do not represent. This can occur where a ridge just touches the slope plane.
+- `no_contact` describes an interval with a `terrain_gap`, `terrain_step`, or
+  `search_limit`. A gap or height discontinuity stops the search before it reaches any
+  later crossings. A surface with misses, even across the entire search, can still
+  produce a successful result. Terrain should have a single elevation at each XY
+  location, with separate facets on either side of any height step.
+
+Follow `meta.pagination.next_offset` with `offset` to fetch more pieces. `limit`
+defaults to 50 and is capped at 200. Omit `output_name` for read-only calls and when
+requesting additional pages after an export.
+
+An `output_name` ending in `.dxf` or `.geojson` publishes a new file under
+`outputs/`. Exports include all pages, join contiguous spans, and preserve XYZ in the
+input coordinate system without reprojection. GeoJSON features also include station
+and distance arrays and endpoint inclusion flags. DXF represents isolated contacts
+as points, uses separate left and right layers, and leaves drawing units unspecified.

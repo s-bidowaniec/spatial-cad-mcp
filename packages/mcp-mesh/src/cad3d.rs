@@ -17,10 +17,16 @@ fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
 
-/// Write 3D polylines as a clean R12 (`AC1009`) ASCII DXF file.
-fn write_dxf_polylines_3d(
+pub(crate) enum DxfUnits {
+    Unspecified = 0,
+    Meters = 6,
+}
+
+/// Write 3D polylines and singleton points as an R12 ASCII DXF file.
+pub(crate) fn write_dxf_polylines_3d(
     lines: &[(&str, &[[f64; 3]], bool)],
     output_path: &Path,
+    units: DxfUnits,
 ) -> Result<(), ToolError> {
     let mut layers: BTreeSet<&str> = BTreeSet::new();
     let mut min_pt = [f64::INFINITY; 3];
@@ -36,7 +42,10 @@ fn write_dxf_polylines_3d(
     }
 
     let mut out = String::new();
-    out.push_str("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n6\n");
+    out.push_str(&format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n{}\n",
+        units as u8
+    ));
     if min_pt[0].is_finite() {
         out.push_str(&format!(
             "9\n$EXTMIN\n10\n{}\n20\n{}\n30\n{}\n9\n$EXTMAX\n10\n{}\n20\n{}\n30\n{}\n",
@@ -50,6 +59,10 @@ fn write_dxf_polylines_3d(
     out.push_str("0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
 
     for &(layer, pts, closed) in lines {
+        if let [[x, y, z]] = pts {
+            out.push_str(&format!("0\nPOINT\n8\n{layer}\n10\n{x}\n20\n{y}\n30\n{z}\n"));
+            continue;
+        }
         if pts.len() < 2 {
             continue;
         }
@@ -135,7 +148,7 @@ fn chain_segments<K: Copy + Ord + std::hash::Hash>(segments: &[(K, K)]) -> Vec<V
 }
 
 /// Triangulate all faces of a mesh (quads split along diagonal 0-2).
-fn mesh_triangles(mesh: &Mesh) -> Vec<[usize; 3]> {
+pub(crate) fn mesh_triangles(mesh: &Mesh) -> Vec<[usize; 3]> {
     let mut tris = Vec::with_capacity(mesh.faces.len());
     for f in &mesh.faces {
         if f.verts.len() == 3 {
@@ -324,7 +337,7 @@ pub fn cut_mesh_with_plane(
         .iter()
         .map(|(pts, closed)| (layer_name, pts.as_slice(), *closed))
         .collect();
-    write_dxf_polylines_3d(&refs, output_dxf)?;
+    write_dxf_polylines_3d(&refs, output_dxf, DxfUnits::Meters)?;
 
     Ok(CutPlaneReport {
         polyline_count: polylines.len(),
@@ -686,7 +699,7 @@ pub fn overlay_volumes_and_intersect(
             .iter()
             .map(|(pts, closed)| ("ZERO_LINE", pts.as_slice(), *closed))
             .collect();
-        write_dxf_polylines_3d(&refs, out_path)?;
+        write_dxf_polylines_3d(&refs, out_path, DxfUnits::Meters)?;
     }
 
     Ok(VolumesIntersectReport {

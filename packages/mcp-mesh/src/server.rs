@@ -15,6 +15,7 @@ use crate::cad3d::{
     CutPlaneReport, MeshToDxfReport, Plane3D, VolumesIntersectReport, cut_mesh_with_plane,
     export_mesh_to_dxf, overlay_volumes_and_intersect,
 };
+use crate::daylight_tool::{self, DaylightParams};
 use crate::mesh::{
     BBox3D, ElevationSample, FaceQuality, MeshDiffSummary, MeshFlipReport, MeshFormat, PartSummary,
     QualitySummary, SectionSample, SectionStats, TopologySummary, analyze_mesh, diff_meshes,
@@ -28,7 +29,7 @@ use cad_envelope::{
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{schemars, tool, tool_router};
+use rmcp::{model::JsonObject, schemars, tool, tool_router};
 use serde::Serialize;
 use serde_json::Map;
 use std::path::Path;
@@ -311,6 +312,17 @@ struct SurfaceProfileData {
 
 #[tool_router(server_handler)]
 impl MeshServer {
+    #[tool(
+        description = "Trace the exact first cut/fill contacts between a directed 3D start polyline and a 2.5D terrain mesh. Returns paginated contact spans, isolated points, and no-contact intervals per straight start segment and side. Station and lateral distance use mesh units. Read-only unless output_name is given, which writes all contacts to a new 3D DXF or GeoJSON file. Inspect the terrain first with cadmesh_summary.",
+        input_schema = rmcp::handler::server::common::schema_for_input::<DaylightParams>()
+            .expect("daylight parameters have an object schema"),
+        output_schema = daylight_tool::output_schema(),
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    pub async fn cadmesh_daylight_line(&self, arguments: JsonObject) -> Envelope {
+        daylight_tool::call(self.sandbox.clone(), arguments).await
+    }
+
     #[tool(
         description = "Read-only orientation summary of a 2D/3D mesh (.2dm, .obj, .stl): vertex/triangle/quad counts, 3D bounding box, watertightness, boundary/non-manifold edges, Euler characteristic, valence, and aggregate element quality QA. Call this first before querying parts or individual failing faces."
     )]
@@ -1292,6 +1304,7 @@ E4Q 1 1 2 3 4 1
         let mut expected: Vec<String> = CADMESH_TOOLS.iter().map(|n| (*n).to_string()).collect();
         expected.extend([
             "cadmesh_clip_surface".to_string(),
+            "cadmesh_daylight_line".to_string(),
             "cadmesh_sample_profile".to_string(),
         ]);
         expected.extend(
