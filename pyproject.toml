@@ -17,6 +17,9 @@ dev = [
     "ruff>=0.12",
     "mcp-cad-core",
     "mcp-ifc",
+    "mcp-gis-pdf",
+    "reportlab>=4.4,<5",
+    "jsonschema>=4.25,<5",
 ]
 
 [tool.uv]
@@ -26,16 +29,18 @@ package = false
 members = [
     "shared/mcp_cad_core",
     "packages/mcp-ifc",
+    "packages/mcp-gis",
 ]
 
 [tool.uv.sources]
 mcp-cad-core = { workspace = true }
 mcp-ifc = { workspace = true }
+mcp-gis-pdf = { workspace = true }
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["shared/mcp_cad_core/src", "packages/mcp-ifc/src", "tests"]
+src = ["shared/mcp_cad_core/src", "packages/mcp-ifc/src", "packages/mcp-gis/src", "tests"]
 
 [tool.ruff.lint]
 select = [

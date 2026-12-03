@@ -15,6 +15,7 @@ use crate::dataset::{
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
 use crate::location::{LocationParams, lookup};
+use crate::pdf::{InspectTemplateParams, inspect_template};
 use cad_envelope::{
     Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
     run_blocking_envelope, run_envelope, truncate_value,
@@ -180,6 +181,16 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Read-only PDF layout inspection. Returns printed appearance and editable layout candidates in layout-template/1, one PDF page and a bounded item slice at a time. Review diagnostics before using inferred items."
+    )]
+    pub async fn gis_inspect_template(
+        &self,
+        Parameters(params): Parameters<InspectTemplateParams>,
+    ) -> Envelope {
+        inspect_template(&self.sandbox, params).await
+    }
+
     #[tool(
         description = "Read-only public-service lookup for administrative units in Germany and Poland. Returns level1, level2 and level3 with native identifiers and intersection shares. Supply GeoJSON geometry and its EPSG code. For parcels, use gis_cadastre_lookup."
     )]

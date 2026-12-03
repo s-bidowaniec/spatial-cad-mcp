@@ -22,6 +22,9 @@ tool *output* are consumed by LLMs whose context is expensive and finite.
   `truncated_values` count in `meta`.
 - Include `duration_ms` in `meta` so agents can reason about cost.
 
+PDF layout inspection uses `gis_inspect_template` for the page summary and item slices.
+See the [layout contract](layout-template.md) for the read-only worker and limits.
+
 ## 3. Response envelope
 
 Always the same two shapes (see `mcp_cad_core.responses`):
