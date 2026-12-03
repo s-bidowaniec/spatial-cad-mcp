@@ -14,6 +14,7 @@ Standard: **repo-standard/1.0.0rc13**, runtime contract **platform-contract/1** 
 3. [docs/tool-design.md](docs/tool-design.md) and [docs/architecture.md](docs/architecture.md): tool shape and roadmap.
 4. [docs/coding-style.md](docs/coding-style.md), [docs/PLATFORM_CONTRACT.md](docs/PLATFORM_CONTRACT.md), [docs/NAMESPACES.md](docs/NAMESPACES.md).
 5. Required checks: [docs/branch-protection.md](docs/branch-protection.md). Decisions: [docs/adr/README.md](docs/adr/README.md). Migration notes: [docs/migration-v1.md](docs/migration-v1.md).
+6. [docs/qualification.md](docs/qualification.md): stdio qualification and legacy `cad_*` parity.
 
 ## Commands
 
@@ -23,7 +24,7 @@ Standard: **repo-standard/1.0.0rc13**, runtime contract **platform-contract/1** 
 | Python checks | `uv run pytest` and `uv run ruff check . && uv run ruff format --check .` |
 | Rust checks | `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` |
 | Inspect an IFC file | `cargo run -p cadctl -- inspect path/to/model.ifc --top 10` |
-| Standard conformance | `uvx --from "git+https://github.com/s-bidowaniec/agent-repo-template.git@a7aa56d8bc2c3620ee8349742af5a13ad60b79b1" repo-standard check --root . --repo spatial-cad-mcp --format text` |
+| Standard conformance | `uvx --from git+https://github.com/s-bidowaniec/agent-repo-template@v1.0.0rc13 repo-standard check` |
 
 The shared `just` recipes of the standard are not adopted yet (see the exceptions). Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
 

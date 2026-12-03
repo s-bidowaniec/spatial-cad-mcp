@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `cadmesh_*` tool names for the mesh server; see [docs/migration-v1.md](docs/migration-v1.md).
 - `structuredContent` on every MCP tool result (Rust servers and `mcp-ifc`).
 - Tests: tool registry snapshot, alias behavior, `isError`, `cadctl sandbox-check` exit codes.
+- Stdio qualification tests for all five servers and a [legacy CAD parity matrix](docs/qualification.md).
+
+### Fixed
+
+- Rust MCP servers return the documented exit code 2 for missing or invalid workspace configuration.
 
 ### Changed
 

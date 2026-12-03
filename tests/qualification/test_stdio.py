@@ -12,12 +12,16 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import CallToolResult
+
+from mcp_cad_core import WORKSPACE_ROOT_ENV
 
 
 @asynccontextmanager
-async def connect(commands: dict[str, str], server: str, root: Path):
+async def connect(commands: dict[str, list[str]], server: str, root: Path):
+    command, *args = commands[server]
     params = StdioServerParameters(
-        command=commands[server], env={**os.environ, "MCP_CAD_WORKSPACE_ROOT": str(root)}
+        command=command, args=args, env={**os.environ, WORKSPACE_ROOT_ENV: str(root)}
     )
     async with (
         stdio_client(params) as streams,
@@ -27,13 +31,20 @@ async def connect(commands: dict[str, str], server: str, root: Path):
         yield session
 
 
-async def call(session: ClientSession, name: str, arguments: dict, error: str | None = None):
-    result = await session.call_tool(name, arguments)
-    assert result.isError == (error is not None), result
+def result_envelope(result: CallToolResult, *, success: bool) -> dict:
     envelope = result.structuredContent
-    assert envelope == json.loads(result.content[0].text)
-    assert envelope["ok"] == (error is None)
-    if error:
+    assert isinstance(envelope, dict), result
+    assert result.isError is (not success), envelope
+    (content,) = result.content
+    assert content.type == "text"
+    assert envelope == json.loads(content.text)
+    assert envelope["ok"] is success
+    return envelope
+
+
+async def call(session: ClientSession, name: str, arguments: dict, error: str | None = None):
+    envelope = result_envelope(await session.call_tool(name, arguments), success=error is None)
+    if error is not None:
         assert envelope["error"]["code"] == error, envelope
         assert envelope["error"]["retryable"] is False
         return None
