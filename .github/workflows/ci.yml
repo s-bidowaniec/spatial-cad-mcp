@@ -37,6 +37,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
 
+      - name: Install GDAL development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgdal-dev
+
       - name: Sync workspace
         run: uv sync --locked --all-packages
 
@@ -68,6 +71,9 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+
+      - name: Install GDAL development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgdal-dev
 
       - name: Check
         run: cargo check --workspace --locked

@@ -43,6 +43,8 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 
 - Every tool docstring states its kind explicitly (`read-only` / `mutating`).
 - Read-only tools must not write anywhere - not even "harmless" caches inside the workspace.
+- The GIS location lookups make bounded requests to configured public services. Their
+  request cache is in memory. See [security.md](security.md#public-location-lookups).
 - Mutating tools (roadmap) never modify input files. They always write a **new** file under
   `<workspace>/outputs/` (name collision = error, `output_exists`), and return a structured
   diff/summary: what changed, counts before/after, output path.

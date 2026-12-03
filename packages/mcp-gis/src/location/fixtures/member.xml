@@ -1,0 +1,14 @@
+<wfs:member>
+  <test:{layer}>
+    <test:geometry>
+      <gml:MultiSurface srsName="urn:ogc:def:crs:EPSG::{epsg}">
+        <gml:surfaceMember>
+          <gml:Polygon>
+            <gml:exterior><gml:LinearRing><gml:posList srsDimension="2">{ring}</gml:posList></gml:LinearRing></gml:exterior>
+          </gml:Polygon>
+        </gml:surfaceMember>
+      </gml:MultiSurface>
+    </test:geometry>
+    {fields}
+  </test:{layer}>
+</wfs:member>

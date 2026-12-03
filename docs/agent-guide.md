@@ -53,7 +53,7 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
 | --- | --- | --- | --- |
 | BIM | `packages/mcp-ifc` | Python (ifcopenshell) | **ifc_summary**, **ifc_query_elements**, **ifc_get_psets**, **ifc_validate_required_props** |
 | CAD | `packages/mcp-dxf` | Rust (rmcp + bundled SQLite for GeoPackage) | **dxf_summary**, **dxf_query_layers**, **dxf_query_entities**, **dxf_extract_text**, **dxf_export_slice**, **dxf_to_mesh**, **dxf_centerline**, **dxf_labels_to_3d**, [**dxf_to_gpkg**](../packages/mcp-dxf/README.md) |
-| GIS | `packages/mcp-gis` | Rust (rusqlite + rmcp) | **gis_summary**, **gis_extract_schema**, **gis_query_features**, **gis_query_point**, **gis_export_bbox**, [**gis_gpkg_to_dxf**](../packages/mcp-gis/README.md) |
+| GIS | `packages/mcp-gis` | Rust (rusqlite + rmcp) | **gis_summary**, **gis_admin_lookup**, **gis_cadastre_lookup**, **gis_extract_schema**, **gis_query_features**, **gis_query_point**, **gis_export_bbox**, [**gis_gpkg_to_dxf**](../packages/mcp-gis/README.md) |
 | HDM | `packages/mcp-hdm` | Rust (pure Rust + rmcp) | **hdm_summary**, **hdm_query_timeseries**, **hdm_query_profiles**, **hdm_export_slice** |
 | cadmesh | `packages/mcp-mesh` | Rust (pure Rust + rmcp) | **cadmesh_summary**, **cadmesh_query_parts**, **cadmesh_query_quality**, **cadmesh_sample_elevation**, **cadmesh_section_line**, **cadmesh_diff**, **cadmesh_slice_bbox**, **cadmesh_improve_flips**, **cadmesh_cut_plane**, **cadmesh_volumes_intersect**, **cadmesh_to_dxf**, [**cadmesh_clip_surface**, **cadmesh_sample_profile**](../packages/mcp-mesh/README.md), [**cadmesh_daylight_line**](../packages/mcp-mesh/README.md#slope-daylight-lines) |
 | CLI | `crates/cadctl` | Rust | inspect: IFC header + entity counts (no CAD libs) |
@@ -96,6 +96,7 @@ commit. Human commits carry no trailer. Test and docs commits follow the same ru
   cargo run -p cadctl -- inspect path/to/model.ifc --top 10
   ```
 - The pytest stdio qualification tests need Cargo to build the four Rust servers.
+- Building the GIS server requires GDAL development libraries with PROJ and GEOS.
 - Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
   No tool can touch anything outside that root (see [security.md](security.md)).
 - Client config (any MCP host): copy from [examples/mcp.json](../examples/mcp.json);

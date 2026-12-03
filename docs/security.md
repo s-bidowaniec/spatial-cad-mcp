@@ -50,11 +50,20 @@ primary risks:
 - The Python servers keep at most 3 parsed models in the LRU cache; loading is stat-guarded.
 - `cadctl` streams files line-by-line with constant memory (no full-file buffer).
 
+### Public location lookups
+
+- The two location tools contact the HTTPS providers in the build-time GIS registry.
+  Their arguments accept geometry and EPSG, with no endpoint or file path. Redirects
+  are disabled. The WFS providers receive a bounding box or point, and the ULDK provider
+  receives a point. Callers should consider this egress before submitting locations.
+- The tools bound query extent, feature count, XML nodes, response bytes, timeouts
+  and in-memory cache size. They never cache responses on disk.
+
 ## Non-goals
 
 - No sandboxing against the process itself (a run is trusted with CPU/RAM within the host's
   limits); sandboxing the *filesystem scope* only.
-- No network egress from any server or tool; nothing planned.
+- Network egress is limited to the public location lookups above.
 
 ## Verification
 

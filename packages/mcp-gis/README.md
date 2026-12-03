@@ -20,3 +20,55 @@ DXF back to GeoPackage.
 
 The file is published under `outputs/` in the workspace. Use `dxf_summary` to inspect
 the drawing.
+
+## Administrative and cadastral locations
+
+`gis_admin_lookup` and `gis_cadastre_lookup` accept a GeoJSON geometry and its
+integer EPSG code. For example, the following arguments look up Weißenfels.
+
+```json
+{"geometry":{"type":"Point","coordinates":[705400,5676900]},"crs":25832}
+```
+
+Use XY order (longitude, latitude for geographic CRS). The tools use GDAL with
+PROJ and GEOS to reproject and intersect points, lines and polygons. MultiLineString
+and MultiPolygon are supported. Set `country` to `DE` or `PL` to restrict the search.
+With automatic detection, any supported country intersecting the input is reported.
+Each enabled country is confirmed against its first-level administrative boundaries.
+
+- `level1`, `level2` and `level3` contain native names and identifiers for
+  Land/województwo, Kreis/powiat and Gemeinde/gmina. German units also carry AGS
+  and ARS. Point matches have a share of 1, including on shared boundaries.
+  Line shares are the fraction of total length and polygon shares are the fraction
+  of total area in the provider's projected CRS. Boundary-only touches are
+  included and can have zero share.
+- `parcels` contains native cadastral district (Gemarkung/obręb) and parcel
+  (Flurstück/działka) names and IDs, plus Flur where the German source supplies it.
+  For example, Sachsen's ALKIS records can omit Flur. German states without a
+  configured cadastral service appear in `unavailable_states`.
+- `sources` records attribution, terms, retrieval date and available source dates.
+  BKG source date is the edition listed on the WFS product page. Feature dates
+  have provider-specific meanings and are preserved as supplied.
+- Administrative results paginate across levels 1, 2 and 3 in that order, then by
+  country and native ID. Cadastral results paginate parcels by country and parcel
+  ID and retain the administrative context on each page. Pagination fields are
+  `limit` (50 by default, up to 200) and `offset`.
+
+The [country and state provider registry](location-providers.toml) ships in the
+binary. Update the TOML and rebuild to change a provider. Germany uses BKG
+VG250 and the owner-free ALKIS WFS for Sachsen and Sachsen-Anhalt. Poland uses
+GUGiK PRG for administrative boundaries, ULDK for point parcels and the aggregate
+EGiB WFS for line and polygon parcels. VG250 boundaries are generalized at
+1:250,000, so administrative and cadastral boundaries can differ.
+
+Requests send a bounded spatial filter to the configured public WFS or a point to ULDK.
+Bounding boxes can span up to 100 km per side for administrative queries or 5 km
+per side for cadastral queries. The tools reject a WFS response at the 500-candidate
+cap or when the provider reports additional candidates. Use a smaller geometry
+after `E_RESOURCE_LIMIT`. HTTP responses use a five-minute in-process cache and
+requests to each host start at least 500 ms apart. Network, provider and unusable
+response failures return retryable `E_EXTERNAL`.
+
+Building the GIS server requires GDAL 3.4+ with PROJ and GEOS (on Ubuntu,
+`libgdal-dev`). Offline tests run by default. To run public-provider smoke tests,
+use `MCP_CAD_LIVE_TESTS=1 uv run pytest -m live`.
