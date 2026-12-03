@@ -4,6 +4,8 @@
 //! Refuses to start without `MCP_CAD_WORKSPACE_ROOT` set to an existing directory.
 
 mod cad3d;
+mod daylight;
+mod daylight_tool;
 mod mesh;
 mod profile;
 mod server;
