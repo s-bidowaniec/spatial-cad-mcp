@@ -5,7 +5,6 @@ import json
 import os
 import sqlite3
 import struct
-import subprocess
 from contextlib import asynccontextmanager, closing
 from datetime import timedelta
 from pathlib import Path
@@ -13,34 +12,6 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture(scope="session")
-def commands() -> dict[str, str]:
-    build = subprocess.run(
-        [
-            "cargo",
-            "build",
-            "--locked",
-            "--message-format=json",
-            "--bin",
-            "mcp-dxf",
-            "--bin",
-            "mcp-gis",
-        ],
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=True,
-        timeout=600,
-    )
-    return {
-        item["target"]["name"]: item["executable"]
-        for item in map(json.loads, build.stdout.splitlines())
-        if item["reason"] == "compiler-artifact" and item["executable"]
-    }
 
 
 @asynccontextmanager

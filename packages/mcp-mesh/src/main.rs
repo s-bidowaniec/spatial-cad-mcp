@@ -5,7 +5,9 @@
 
 mod cad3d;
 mod mesh;
+mod profile;
 mod server;
+mod surface_clip;
 
 use anyhow::Result;
 use cad_sandbox::WorkspaceSandbox;

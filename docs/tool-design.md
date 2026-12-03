@@ -51,6 +51,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `dxf_to_gpkg` reports feature counts by geometry type and the assigned SRS.
   `gis_gpkg_to_dxf` reports feature and entity counts, empty features, and coordinates supplied
   with Z=0. Both publish a staged file under `outputs/` and return its relative path.
+- `cadmesh_clip_surface` publishes a staged TIN and reports before/after vertex and face
+  counts plus kept, cut, and discarded source faces. `cadmesh_sample_profile` reads a
+  surface and returns a paginated table with explicit null elevations at gaps.
 
 ## 5. Determinism
 

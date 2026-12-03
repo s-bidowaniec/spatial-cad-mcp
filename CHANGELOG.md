@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `cadmesh_clip_surface` for clipping TINs to XY polygons with optional holes while
+  preserving source facet elevations, and `cadmesh_sample_profile` for paginated elevations
+  along polylines with explicit stationing, lateral offsets, and gaps.
 - `dxf_to_gpkg` and `gis_gpkg_to_dxf` for XYZ point, line and polygon conversion, with DXF
   layer names and configurable GeoPackage CRS assignment.
 - `cadmesh_*` tool names for the mesh server; see [docs/migration-v1.md](docs/migration-v1.md).
