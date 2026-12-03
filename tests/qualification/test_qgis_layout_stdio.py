@@ -1,0 +1,149 @@
+"""Qualify editable QPT conversion from a generated PDF over MCP."""
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from .test_pdf_layout_stdio import MM
+from .test_pdf_layout_stdio import TOOL as INSPECT
+from .test_pdf_layout_stdio import pdf_layout as pdf_layout
+from .test_stdio import call, connect
+
+TOOL = "gis_convert_template"
+QGIS_PYTHON = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
+OFFSCREEN = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+
+
+def qgis_available() -> bool:
+    try:
+        return (
+            subprocess.run(
+                [QGIS_PYTHON, "-I", "-c", "from qgis.core import QgsPrintLayout"],
+                env=OFFSCREEN,
+                capture_output=True,
+                timeout=10,
+            ).returncode
+            == 0
+        )
+    except FileNotFoundError:
+        return False
+
+
+def check_xml(qpt: Path, page: dict, family: str) -> None:
+    root = ET.parse(qpt).getroot()
+    items = {item.attrib["id"]: item for item in root.iter("LayoutItem") if item.get("id")}
+    assert {item["id"] for item in page["items"]} <= items.keys()
+    label = next(items[item["id"]] for item in page["items"] if item["type"] == "label")
+    assert label.get("labelText") == "Sample"
+    assert float(label.attrib["itemRotation"]) % 360 == pytest.approx(270)
+    assert label.find(".//text-style").get("fontFamily") == family
+    assert str(qpt.parent) not in qpt.read_text(encoding="utf-8")
+
+
+def check_reload(qpt: Path, ids: dict[str, str]) -> None:
+    probe = Path(__file__).with_name("qgis_layout_probe.py")
+    subprocess.run(
+        [QGIS_PYTHON, "-I", str(probe), str(qpt), json.dumps(ids)],
+        env=OFFSCREEN,
+        check=True,
+        timeout=30,
+    )
+
+
+def test_convert_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    monkeypatch.setenv("MCP_CAD_QGIS_PYTHON", QGIS_PYTHON)
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            assert TOOL in {tool.name for tool in (await gis.list_tools()).tools}
+            inspected = await call(gis, INSPECT, {"pdf_path": pdf_layout.name, "limit": 200})
+            assert inspected["next_offset"] is None
+            layout = inspected["layout"]
+            (page,) = layout["pages"]
+            label = next(item for item in page["items"] if item["type"] == "label")
+            (tmp_path / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+            args = {
+                "layout_path": "layout.json",
+                "output_name": "sample",
+                "font_substitutions": {label["text"]["font"]: "DejaVu Sans"},
+            }
+            if not qgis_available():
+                await call(gis, TOOL, args, "qgis_worker_unavailable")
+                return
+
+            report = await call(gis, TOOL, args)
+            qpt = tmp_path / report["qpt_path"]
+            assert qpt == tmp_path / "outputs/sample/layout.qpt"
+            check_xml(qpt, page, "DejaVu Sans")
+            manifest = tmp_path / report["manifest_path"]
+            info = json.loads(manifest.read_text(encoding="utf-8"))
+            (asset,) = info["assets"]
+            assert asset["id"] == layout["assets"][0]["id"]
+            assert asset["path"].startswith("assets/")
+            assert (
+                asset["sha256"]
+                == hashlib.sha256((manifest.parent / asset["path"]).read_bytes()).hexdigest()
+            )
+            assert any(row["code"] == "font_substituted" for row in info["diagnostics"])
+
+            moved = tmp_path / "relocated"
+            shutil.move(qpt.parent, moved)
+            ids = {item["type"]: item["id"] for item in page["items"]}
+            check_reload(moved / qpt.name, ids)
+
+            label["text"]["font"] = "Missing Synthetic Family 9c8397"
+            (tmp_path / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+            fallback = await call(gis, TOOL, {**args, "font_substitutions": {}})
+            info = json.loads((tmp_path / fallback["manifest_path"]).read_text(encoding="utf-8"))
+            assert any(row["code"] == "font_missing" for row in info["diagnostics"])
+            await call(gis, TOOL, args, "output_exists")
+
+    asyncio.run(verify())
+
+
+def test_conversion_paths_and_invalid_schema(commands, tmp_path):
+    (tmp_path / "invalid.json").write_text("{}", encoding="utf-8")
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            args = {"layout_path": "invalid.json", "output_name": "sample"}
+            await call(gis, TOOL, {**args, "layout_path": "../invalid.json"}, "path_traversal")
+            await call(gis, TOOL, {**args, "output_name": "../sample"}, "path_traversal")
+            await call(gis, TOOL, args, "invalid_layout_template")
+            assert not (tmp_path / "outputs/sample").exists()
+
+    asyncio.run(verify())
+
+
+def test_conversion_rejects_indirect_asset_escape(commands, tmp_path, pdf_layout, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    pdf_layout.rename(workspace / pdf_layout.name)
+    (workspace / "escape.pdf").symlink_to(tmp_path / "patch.png")
+
+    async def verify():
+        async with connect(commands, "mcp-gis", workspace) as gis:
+            inspected = await call(gis, INSPECT, {"pdf_path": pdf_layout.name, "limit": 200})
+            layout = inspected["layout"]
+            assert layout["pages"][0]["size_mm"] == pytest.approx([360 * MM, 240 * MM])
+            layout["sources"][0]["path"] = "escape.pdf"
+            (workspace / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+            await call(
+                gis,
+                TOOL,
+                {"layout_path": "layout.json", "output_name": "sample"},
+                "path_outside_workspace",
+            )
+            assert not (workspace / "outputs/sample").exists()
+
+    asyncio.run(verify())
