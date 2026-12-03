@@ -1,0 +1,10 @@
+{
+  "schema_version": "error-codes/1",
+  "codes": {
+    "E_EXTERNAL": {
+      "exit": 5,
+      "retryable": true,
+      "meaning": "A public location service could not be reached or returned an unusable response."
+    }
+  }
+}

@@ -53,4 +53,4 @@ select = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-markers = ["contract: repository configuration contract tests"]
+markers = ["contract: repository configuration contract tests", "live: opt-in external service tests"]

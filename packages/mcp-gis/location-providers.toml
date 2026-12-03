@@ -1,0 +1,105 @@
+# Country coverage boxes are coarse prefilters (west, south, east, north in WGS84).
+# The administrative polygons determine the actual country and German state.
+[countries.DE]
+bounds = [5.0, 47.0, 16.0, 56.0]
+admin = "vg250"
+
+[countries.DE.states."14"]
+provider = "alkis_sn"
+
+[countries.DE.states."15"]
+provider = "alkis_st"
+
+# TODO: Add public, verified parcel WFS endpoints and field mappings for other Länder.
+
+[countries.PL]
+bounds = [13.5, 48.5, 25.0, 55.5]
+admin = "prg"
+point_cadastre = "uldk"
+area_cadastre = "egib"
+
+[providers.vg250]
+endpoint = "https://sgx.geodatenzentrum.de/wfs_vg250"
+epsg = 25832
+layers = ["vg250:vg250_lan", "vg250:vg250_krs", "vg250:vg250_gem"]
+geoserver_geometry = "geom"
+attribution = "© BKG ({year}) dl-de/by-2-0; derived lookup"
+terms = "https://sgx.geodatenzentrum.de/web_public/gdz/lizenz/deu/nutzungsbedingungen_vg250.pdf"
+credits = "https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf"
+license = "dl-de/by-2-0"
+# Published edition of this WFS. File-download editions can advance independently.
+source_date = "2025-01-01"
+metadata = "https://gdz.bkg.bund.de/index.php/default/wfs-verwaltungsgebiete-1-250-000-stand-01-01-wfs-vg250.html"
+[providers.vg250.fields]
+name = "gen"
+id = "ars"
+ags = "ags"
+kind = "bez"
+date = "beginn"
+state = "sn_l"
+
+[providers.alkis_sn]
+endpoint = "https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs"
+epsg = 25833
+layers = ["ave:Flurstueck"]
+attribution = "GeoSN, dl-de/by-2-0; derived lookup"
+license = "dl-de/by-2-0"
+terms = "https://www.geodaten.sachsen.de/rechtsgrundlagen-und-nutzungsbedingungen-4509.html"
+[providers.alkis_sn.fields]
+id = "flstkennz"
+district = "gemarkung"
+district_id = "gemaschl"
+flur = "flur"
+flur_id = "flurschl"
+parcel = "flstnrzae"
+denominator = "flstnrnen"
+date = "aktualit"
+
+[providers.alkis_st]
+endpoint = "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_ALKIS_WFS_OpenData/guest"
+epsg = 25832
+layers = ["ave:Flurstueck"]
+attribution = "© GeoBasis-DE / LVermGeo LSA, dl-de/by-2-0; derived lookup"
+license = "dl-de/by-2-0"
+terms = "https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html"
+[providers.alkis_st.fields]
+id = "flstkennz"
+district = "gemarkung"
+district_id = "gemaschl"
+flur = "flur"
+flur_id = "flurschl"
+parcel = "flstnrzae"
+denominator = "flstnrnen"
+date = "aktualit"
+
+[providers.prg]
+endpoint = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/PRG/WFS/AdministrativeBoundaries"
+epsg = 2180
+layers = ["ms:A01_Granice_wojewodztw", "ms:A02_Granice_powiatow", "ms:A03_Granice_gmin"]
+attribution = "Główny Urząd Geodezji i Kartografii (GUGiK), PRG"
+license = "Free for any use (GUGiK PRG terms)"
+terms = "https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/"
+[providers.prg.fields]
+name = "JPT_NAZWA_"
+id = "JPT_KOD_JE"
+kind = "JPT_SJR_KO"
+date = "WERSJA_OD"
+
+[providers.uldk]
+endpoint = "https://uldk.gugik.gov.pl/"
+attribution = "GUGiK ULDK and the supplying county EGiB register"
+license = "Public parcel identifiers and geometry, Art. 40a(2)(1)(i)"
+terms = "https://eli.gov.pl/api/acts/DU/2024/1151/text.html"
+
+[providers.egib]
+endpoint = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
+epsg = 2180
+layers = ["ms:dzialki"]
+attribution = "GUGiK aggregate EGiB WFS and the supplying county EGiB registers"
+license = "Public parcel identifiers and geometry, Art. 40a(2)(1)(i)"
+terms = "https://eli.gov.pl/api/acts/DU/2024/1151/text.html"
+[providers.egib.fields]
+id = "ID_DZIALKI"
+district = "NAZWA_OBREBU"
+parcel = "NUMER_DZIALKI"
+date = "DATA"

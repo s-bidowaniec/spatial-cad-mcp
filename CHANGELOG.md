@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `gis_admin_lookup` and `gis_cadastre_lookup` for Germany and Poland, with CRS
+  transformation, intersection shares, a provider registry and source attribution.
+  Public-service failures return retryable `E_EXTERNAL`.
 - `cadmesh_clip_surface` for clipping TINs to XY polygons with optional holes while
   preserving source facet elevations, and `cadmesh_sample_profile` for paginated elevations
   along polylines with explicit stationing, lateral offsets, and gaps.

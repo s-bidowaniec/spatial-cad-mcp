@@ -5,6 +5,7 @@
 
 mod dataset;
 mod dxf;
+mod location;
 mod server;
 
 use anyhow::Result;

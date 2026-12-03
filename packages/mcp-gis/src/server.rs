@@ -1,5 +1,5 @@
 //! MCP server for GIS vector datasets (GeoPackage via `rusqlite`, native GeoJSON;
-//! pure Rust, sandboxed, AI-to-AI envelopes).
+//! public location lookups via GDAL, sandboxed, AI-to-AI envelopes).
 //!
 //! Implemented tools:
 //! - `gis_summary` (read-only) — format, CRS/EPSG, layers, geometry types,
@@ -14,6 +14,7 @@ use crate::dataset::{
     FeatureSummary, GisFormat, LayerSchema, LayerSummary, PointMatchSummary, export_bbox_geojson,
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
+use crate::location::{LocationParams, lookup};
 use cad_envelope::{
     Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
     run_blocking_envelope, run_envelope, truncate_value,
@@ -179,6 +180,26 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Read-only public-service lookup for administrative units in Germany and Poland. Returns level1, level2 and level3 with native identifiers and intersection shares. Supply GeoJSON geometry and its EPSG code. For parcels, use gis_cadastre_lookup."
+    )]
+    pub async fn gis_admin_lookup(
+        &self,
+        Parameters(params): Parameters<LocationParams>,
+    ) -> Envelope {
+        run_blocking_envelope("gis_admin_lookup", move || lookup(params, false)).await
+    }
+
+    #[tool(
+        description = "Read-only public-service lookup for cadastral districts, Flur and parcels in Germany and Poland. Supply GeoJSON geometry and its EPSG code. The returned sources and unavailable_states report provider coverage."
+    )]
+    pub async fn gis_cadastre_lookup(
+        &self,
+        Parameters(params): Parameters<LocationParams>,
+    ) -> Envelope {
+        run_blocking_envelope("gis_cadastre_lookup", move || lookup(params, true)).await
+    }
+
     #[tool(
         description = "Mutating tool: convert GeoPackage points, lines and polygon rings to DXF, preserving XYZ and using zero for missing Z. Creates a new DXF under outputs. Inspect the input with gis_summary and the result with dxf_summary."
     )]

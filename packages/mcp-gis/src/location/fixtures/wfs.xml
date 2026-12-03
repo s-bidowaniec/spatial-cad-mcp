@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0"
+ xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:test="urn:synthetic"
+ numberMatched="{count}" numberReturned="{count}">
+{members}
+</wfs:FeatureCollection>
