@@ -8,7 +8,14 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
-from pypdf.generic import FloatObject, NameObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    FloatObject,
+    NameObject,
+    NumberObject,
+)
 from reportlab.pdfgen.canvas import Canvas
 
 from .test_stdio import call, connect
@@ -167,5 +174,59 @@ def test_non_default_pdf_user_unit(commands, tmp_path, pdf_layout, monkeypatch):
             assert page["size_mm"] == pytest.approx([750 * MM, 500 * MM])
             (line,) = page["items"]
             assert line["box_mm"] == pytest.approx([50 * MM, 50 * MM, 0, 150 * MM])
+
+    asyncio.run(verify())
+
+
+def test_inspect_type3_font(commands, tmp_path, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=100, height=100)
+
+    # Encode A as a rectangle painted by a Type 3 glyph program.
+    glyph = DecodedStreamObject()
+    glyph.set_data(b"600 0 0 0 500 700 d1 0 0 500 700 re f")
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type3"),
+            NameObject("/FontBBox"): ArrayObject(map(NumberObject, (0, 0, 500, 700))),
+            NameObject("/FontMatrix"): ArrayObject(map(FloatObject, (0.001, 0, 0, 0.001, 0, 0))),
+            NameObject("/CharProcs"): DictionaryObject(
+                {NameObject("/A"): writer._add_object(glyph)}
+            ),
+            NameObject("/Encoding"): DictionaryObject(
+                {NameObject("/Differences"): ArrayObject([NumberObject(65), NameObject("/A")])}
+            ),
+            NameObject("/FirstChar"): NumberObject(65),
+            NameObject("/LastChar"): NumberObject(65),
+            NameObject("/Widths"): ArrayObject([NumberObject(600)]),
+            NameObject("/Resources"): DictionaryObject(),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+    )
+    contents = DecodedStreamObject()
+    contents.set_data(b"BT /F1 24 Tf 20 20 Td (A) Tj ET")
+    page.replace_contents(contents)
+    source = tmp_path / "type3.pdf"
+    writer.write(source)
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            data = await call(gis, TOOL, {"pdf_path": source.name})
+            (page,) = data["layout"]["pages"]
+            assert page["visible_ink_fraction"] > 0
+            (label,) = page["items"]
+            assert label["type"] == "label"
+            assert label["text"]["literal"] == "A"
+            (warning,) = [
+                diagnostic
+                for diagnostic in data["layout"]["diagnostics"]
+                if diagnostic["code"] == "unsupported_font"
+            ]
+            assert warning["provenance"]["status"] == "unsupported"
+            assert warning["provenance"]["locator"] == {"page": 1, "object_index": 1}
 
     asyncio.run(verify())

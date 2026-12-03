@@ -1,4 +1,4 @@
-# PDF layout inspection
+# PDF layout inspection and QGIS conversion
 
 Use `gis_inspect_template` to inventory the printed appearance of a PDF. The tool
 returns a slice of the neutral [layout-template/1 schema](../schemas/layout-template.v1.schema.json).
@@ -50,8 +50,8 @@ startup or protocol failures, and retry `pdf_worker_busy` after another call fin
   Clipping, form XObjects, annotations, dash patterns and other unsupported content
   can reduce the editable inventory. Review diagnostics alongside the rendered appearance.
 - Each picture references a page-local embedded asset with a hash of the raw PDF
-  image stream. Its provenance identifies the PDF object. Asset byte export and
-  QGIS conversion are later steps. PDF inspection leaves layer renderer styles empty.
+  image stream. Its provenance identifies the PDF object for conversion.
+  PDF inspection leaves layer renderer styles empty.
 - Order is PDF object paint order followed by derived cells, which do not add ink.
   Source locators use one-based page and top-level object indices. Item IDs and
   references are local to the layout. Item slices carry their associated assets and
@@ -61,6 +61,56 @@ startup or protocol failures, and retry `pdf_worker_busy` after another call fin
 - Missing fields have no value. Use `unset` provenance and a null evidence value
   for explicit unsets, and `inferred` provenance with a diagnostic for inferred
   values. Field-level evidence can retain competing values from distinct sources.
+
+## Generate an editable QGIS template
+
+Install the PDF worker as above and install PyQGIS for the system Python. The
+converter was qualified on Linux with QGIS 3.44. The GIS server uses
+`MCP_CAD_QGIS_PYTHON` for the headless interpreter and defaults to the system Python
+at `/usr/bin/python3`.
+
+Save the complete `data.layout` as a JSON file in the workspace. Collect every item
+slice for each intended page before conversion. Keep the referenced PDFs in the
+workspace with their original bytes so the worker can verify source and image hashes.
+Use workspace-relative paths for both PDF sources and external image assets.
+
+```json
+{
+  "layout_path": "layouts/sample.json",
+  "output_name": "sample-qgis",
+  "font_substitutions": {"Example PDF Font": "DejaVu Sans"}
+}
+```
+
+`gis_convert_template` publishes a new bundle in `outputs/<output_name>/`.
+The response gives the workspace-relative paths of `layout.qpt` and
+`manifest.json`, along with page, item, asset and diagnostic counts. The QPT
+contains native editable labels, map frames, shapes and linework. Pictures
+contain embedded PNG bytes so they can be reopened after moving the QPT. The
+manifest also lists the PNG copies under `assets/` using paths relative to the
+bundle and records their hashes and conversion diagnostics.
+
+The optional font table maps exact source font names to installed QGIS family
+names. Without an entry, the worker looks for the source family by name. When
+a family is unavailable, the worker uses the system default and reports the
+requested and selected families. Missing, changed or unsupported image assets
+produce a picture outline and diagnostics. External raster assets support
+PNG and JPEG. Compound paths retain available strokes and curved paths are
+approximated by editable nodes with diagnostics.
+
+Map frames are empty until binding. When binding a frame to layers, clear its
+data-defined Layers override and set the intended layer list, CRS and extent.
+Legend, scale and north-arrow geometry stays static. Field references appear
+as editable placeholders and layer styles await binding.
+
+The converter caps the JSON at 8 MiB, the layout at 32 pages and 4,000 items,
+the assets at 64 entries and 32 million total decoded pixels, and the worker at
+25 seconds. It stages the bundle and publishes it as a unit.
+`invalid_layout_template` means the input failed validation.
+`qgis_worker_unavailable` means the required Python worker could not start.
+`qgis_conversion_failed` reports a QGIS conversion failure.
+`layout_limit_exceeded` reports a resource limit. Retry `qgis_worker_busy` after
+another conversion finishes. Use a new bundle name after `output_exists`.
 
 ## Dependency and distribution choice
 

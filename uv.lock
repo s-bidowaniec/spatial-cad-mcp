@@ -575,6 +575,9 @@ name = "mcp-gis-pdf"
 version = "0.1.0"
 source = { editable = "packages/mcp-gis" }
 dependencies = [
+    { name = "jsonschema" },
+    { name = "mcp-cad-core" },
+    { name = "pillow" },
     { name = "pypdf" },
     { name = "pypdfium2" },
     { name = "shapely" },
@@ -582,6 +585,9 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "jsonschema", specifier = ">=4.25,<5" },
+    { name = "mcp-cad-core", editable = "shared/mcp_cad_core" },
+    { name = "pillow", specifier = ">=11" },
     { name = "pypdf", specifier = ">=6.10,<7" },
     { name = "pypdfium2", specifier = ">=5.15.2,<6" },
     { name = "shapely", specifier = ">=2.1,<3" },

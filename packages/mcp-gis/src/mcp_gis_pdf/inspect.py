@@ -210,7 +210,8 @@ class PageInspection:
         font = raw.FPDFTextObj_GetFont(obj)
         font_length = raw.FPDFFont_GetBaseFontName(font, None, 0) if font else 0
         size = c_float()
-        if 0 < font_length <= 301:
+        # PDFium counts the trailing NUL even when there is no base font name.
+        if 1 < font_length <= 301:
             name = create_string_buffer(font_length)
             if raw.FPDFFont_GetBaseFontName(font, name, font_length):
                 text["font"] = name.value.decode("utf-8", errors="replace")
