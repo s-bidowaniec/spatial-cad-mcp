@@ -19,13 +19,19 @@ use crate::mesh::{
     BBox3D, ElevationSample, FaceQuality, MeshDiffSummary, MeshFlipReport, MeshFormat, PartSummary,
     QualitySummary, SectionSample, SectionStats, TopologySummary, analyze_mesh, diff_meshes,
     improve_mesh_flips, load_mesh_file, sample_elevations, sample_section_line, write_bbox_slice,
+    write_mesh_file,
 };
-use cad_envelope::{Envelope, ToolError, paginate, resolve_input_file, run_envelope};
+use crate::profile::{Profile, ProfileParams, ProfileSample};
+use crate::surface_clip::{ClipCounts, ClipParams, clip_polygon, clip_surface};
+use cad_envelope::{
+    Envelope, ToolError, paginate, publish_output, resolve_input_file, run_envelope,
+};
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{schemars, tool, tool_router};
 use serde::Serialize;
 use serde_json::Map;
+use std::path::Path;
 
 #[derive(Clone)]
 pub struct MeshServer {
@@ -287,6 +293,22 @@ struct MeshQualityData {
     faces: Vec<FaceQuality>,
 }
 
+#[derive(Serialize)]
+struct SurfaceClipData {
+    mesh_path: String,
+    output_path: String,
+    #[serde(flatten)]
+    counts: ClipCounts,
+}
+
+#[derive(Serialize)]
+struct SurfaceProfileData {
+    mesh_path: String,
+    length: f64,
+    sample_count: usize,
+    samples: Vec<ProfileSample>,
+}
+
 #[tool_router(server_handler)]
 impl MeshServer {
     #[tool(
@@ -500,6 +522,82 @@ impl MeshServer {
                     end: params.end,
                     stats,
                     profile,
+                },
+                None,
+            ))
+        })
+    }
+
+    #[tool(
+        description = "Read-only sampling of surface elevations along an XY axis polyline with explicit station origin and direction. Returns paginated station/offset/X/Y/Z rows in axis order, with signed offsets sorted at each station. Offsets use the outgoing segment at interior vertices and the final segment at the endpoint. Missing elevations are null. Call cadmesh_summary first."
+    )]
+    pub fn cadmesh_sample_profile(
+        &self,
+        Parameters(params): Parameters<ProfileParams>,
+    ) -> Envelope {
+        run_envelope("cadmesh_sample_profile", || {
+            let profile = Profile::new(&params)?;
+            let input = resolve_input_file(&self.sandbox, &params.mesh_path)?;
+            let mesh = load_mesh_file(&input)?;
+            if mesh.faces.is_empty() || mesh.vertices.iter().flatten().any(|v| !v.is_finite()) {
+                return Err(ToolError::new(
+                    "invalid_input",
+                    "Use a surface mesh with faces and finite coordinates.",
+                ));
+            }
+            let page = profile.sample(&mesh, params.limit, params.offset)?;
+            let mut meta = Map::new();
+            meta.insert("pagination".to_string(), page.meta_value());
+            Ok((
+                SurfaceProfileData {
+                    mesh_path: params.mesh_path,
+                    length: profile.length(),
+                    sample_count: page.total,
+                    samples: page.items,
+                },
+                Some(meta),
+            ))
+        })
+    }
+
+    #[tool(
+        description = "Mutating tool: clip a triangulated surface to an XY polygon, optionally with holes. Cuts boundary facets on their original elevation planes. Writes a new .2dm or .obj under <workspace>/outputs and reports mesh counts and kept, cut, and discarded source faces. A polygon with no positive-area overlap returns invalid_input. Call cadmesh_summary first."
+    )]
+    pub fn cadmesh_clip_surface(&self, Parameters(params): Parameters<ClipParams>) -> Envelope {
+        run_envelope("cadmesh_clip_surface", || {
+            let polygon = clip_polygon(&params)?;
+            let input = resolve_input_file(&self.sandbox, &params.mesh_path)?;
+            let counts = publish_output(&self.sandbox, &params.output_name, |output| {
+                let extension = Path::new(&params.output_name)
+                    .extension()
+                    .and_then(|ext| ext.to_str());
+                if !extension.is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("2dm") || ext.eq_ignore_ascii_case("obj")
+                }) {
+                    return Err(ToolError::new(
+                        "unsupported_format",
+                        "Choose a .2dm or .obj output file.",
+                    ));
+                }
+                let mesh = load_mesh_file(&input)?;
+                let (clipped, counts) = clip_surface(&mesh, &polygon)?;
+                write_mesh_file(&clipped, output)?;
+                let verified = load_mesh_file(output)?;
+                if verified.vertices.len() != counts.after_vertices
+                    || verified.faces.len() != counts.after_faces
+                {
+                    return Err(ToolError::new(
+                        "internal_error",
+                        "The staged mesh failed its read-back check.",
+                    ));
+                }
+                Ok(counts)
+            })?;
+            Ok((
+                SurfaceClipData {
+                    mesh_path: params.mesh_path,
+                    output_path: format!("outputs/{}", params.output_name),
+                    counts,
                 },
                 None,
             ))
@@ -1192,6 +1290,10 @@ E4Q 1 1 2 3 4 1
         let mut names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
         names.sort();
         let mut expected: Vec<String> = CADMESH_TOOLS.iter().map(|n| (*n).to_string()).collect();
+        expected.extend([
+            "cadmesh_clip_surface".to_string(),
+            "cadmesh_sample_profile".to_string(),
+        ]);
         expected.extend(
             CADMESH_TOOLS
                 .iter()

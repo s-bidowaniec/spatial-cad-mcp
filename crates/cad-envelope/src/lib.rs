@@ -152,6 +152,16 @@ pub fn paginate<T: Clone>(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Page<T>, ToolError> {
+    paginate_with(items.len(), limit, offset, |range| items[range].to_vec())
+}
+
+/// Materialize only the requested window of a paginated calculation.
+pub fn paginate_with<T>(
+    total: usize,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    window: impl FnOnce(std::ops::Range<usize>) -> Vec<T>,
+) -> Result<Page<T>, ToolError> {
     let raw_limit = limit.unwrap_or(DEFAULT_LIMIT as i64);
     let raw_offset = offset.unwrap_or(0);
     if raw_limit < 1 {
@@ -164,15 +174,10 @@ pub fn paginate<T: Clone>(
     let effective_limit = req_limit.min(MAX_LIMIT);
     let clamped_to = (effective_limit < req_limit).then_some(MAX_LIMIT);
     let off = raw_offset as usize;
-    let total = items.len();
-    let window = if off >= total {
-        Vec::new()
-    } else {
-        let end = (off + effective_limit).min(total);
-        items[off..end].to_vec()
-    };
+    let start = off.min(total);
+    let end = start.saturating_add(effective_limit).min(total);
     Ok(Page {
-        items: window,
+        items: window(start..end),
         total,
         limit: effective_limit,
         offset: off,

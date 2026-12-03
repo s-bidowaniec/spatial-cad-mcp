@@ -937,20 +937,22 @@ pub struct SectionStats {
     pub mean_z: Option<f64>,
 }
 
-fn barycentric_tri_z(p: [f64; 2], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<f64> {
+pub(crate) fn triangle_weights(p: [f64; 2], [a, b, c]: [[f64; 3]; 3]) -> (f64, [f64; 3]) {
     let v0 = [b[0] - a[0], b[1] - a[1]];
     let v1 = [c[0] - a[0], c[1] - a[1]];
     let v2 = [p[0] - a[0], p[1] - a[1]];
     let denom = v0[0] * v1[1] - v1[0] * v0[1];
-    if denom.abs() < 1e-12 {
-        return None;
-    }
-    let inv = 1.0 / denom;
-    let u = (v2[0] * v1[1] - v1[0] * v2[1]) * inv;
-    let v = (v0[0] * v2[1] - v2[0] * v0[1]) * inv;
+    let u = (v2[0] * v1[1] - v1[0] * v2[1]) / denom;
+    let v = (v0[0] * v2[1] - v2[0] * v0[1]) / denom;
     let w = 1.0 - u - v;
+    (denom, [w, u, v])
+}
+
+fn barycentric_tri_z(p: [f64; 2], triangle: [[f64; 3]; 3], min_determinant: f64) -> Option<f64> {
+    let (denom, [w, u, v]) = triangle_weights(p, triangle);
+    let [a, b, c] = triangle;
     const EPS: f64 = -1e-9;
-    if u >= EPS && v >= EPS && w >= EPS {
+    if denom.is_finite() && denom.abs() >= min_determinant && u >= EPS && v >= EPS && w >= EPS {
         Some(w * a[2] + u * b[2] + v * c[2])
     } else {
         None
@@ -960,6 +962,29 @@ fn barycentric_tri_z(p: [f64; 2], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Opti
 /// Deterministic barycentric 2D point-in-face elevation lookup across a mesh.
 /// When overlapping faces exist, picks the highest Z deterministically.
 pub fn sample_elevations(mesh: &Mesh, points: &[[f64; 2]]) -> Vec<ElevationSample> {
+    sample_elevations_with_min_determinant(mesh, points, 1e-12)
+        .into_iter()
+        .map(|mut sample| {
+            sample.x = round3(sample.x);
+            sample.y = round3(sample.y);
+            sample.z = sample.z.map(round4);
+            sample
+        })
+        .collect()
+}
+
+pub(crate) fn sample_elevations_raw(mesh: &Mesh, points: &[[f64; 2]]) -> Vec<ElevationSample> {
+    sample_elevations_with_min_determinant(mesh, points, 0.0)
+}
+
+fn sample_elevations_with_min_determinant(
+    mesh: &Mesh,
+    points: &[[f64; 2]],
+    min_determinant: f64,
+) -> Vec<ElevationSample> {
+    if points.is_empty() {
+        return Vec::new();
+    }
     // Precompute per-face XY AABB for fast rejection
     let face_aabbs: Vec<[f64; 4]> = mesh
         .faces
@@ -996,23 +1021,20 @@ pub fn sample_elevations(mesh: &Mesh, points: &[[f64; 2]]) -> Vec<ElevationSampl
                 let hit_z = if face.verts.len() == 3 {
                     barycentric_tri_z(
                         [px, py],
-                        mesh.vertices[face.verts[0]],
-                        mesh.vertices[face.verts[1]],
-                        mesh.vertices[face.verts[2]],
+                        [0, 1, 2].map(|i| mesh.vertices[face.verts[i]]),
+                        min_determinant,
                     )
                 } else if face.verts.len() == 4 {
                     barycentric_tri_z(
                         [px, py],
-                        mesh.vertices[face.verts[0]],
-                        mesh.vertices[face.verts[1]],
-                        mesh.vertices[face.verts[2]],
+                        [0, 1, 2].map(|i| mesh.vertices[face.verts[i]]),
+                        min_determinant,
                     )
                     .or_else(|| {
                         barycentric_tri_z(
                             [px, py],
-                            mesh.vertices[face.verts[0]],
-                            mesh.vertices[face.verts[2]],
-                            mesh.vertices[face.verts[3]],
+                            [0, 2, 3].map(|i| mesh.vertices[face.verts[i]]),
+                            min_determinant,
                         )
                     })
                 } else {
@@ -1027,15 +1049,15 @@ pub fn sample_elevations(mesh: &Mesh, points: &[[f64; 2]]) -> Vec<ElevationSampl
             }
             match best {
                 Some((z, fid, part)) => ElevationSample {
-                    x: round3(px),
-                    y: round3(py),
-                    z: Some(round4(z)),
+                    x: px,
+                    y: py,
+                    z: Some(z),
                     face_id: Some(fid),
                     part: Some(part),
                 },
                 None => ElevationSample {
-                    x: round3(px),
-                    y: round3(py),
+                    x: px,
+                    y: py,
                     z: None,
                     face_id: None,
                     part: None,
@@ -1099,7 +1121,7 @@ pub fn sample_section_line(
 }
 
 /// Write a `Mesh` to a `.2dm` or `.obj` file.
-fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), ToolError> {
+pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), ToolError> {
     let ext = output_path
         .extension()
         .and_then(|e| e.to_str())
