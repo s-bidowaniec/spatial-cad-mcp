@@ -16,6 +16,7 @@ use crate::dataset::{
 };
 use crate::location::{LocationParams, lookup};
 use crate::pdf::{InspectTemplateParams, inspect_template};
+use crate::qpt::{ConvertTemplateParams, convert_template};
 use cad_envelope::{
     Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
     run_blocking_envelope, run_envelope, truncate_value,
@@ -181,6 +182,16 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Mutating. Convert a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest. Use gis_inspect_template to collect PDF items first. The bundle contains empty map frames for subsequent binding."
+    )]
+    pub async fn gis_convert_template(
+        &self,
+        Parameters(params): Parameters<ConvertTemplateParams>,
+    ) -> Envelope {
+        convert_template(&self.sandbox, params).await
+    }
+
     #[tool(
         description = "Read-only PDF layout inspection. Returns printed appearance and editable layout candidates in layout-template/1, one PDF page and a bounded item slice at a time. Review diagnostics before using inferred items."
     )]

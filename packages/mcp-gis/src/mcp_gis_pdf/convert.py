@@ -1,0 +1,247 @@
+"""Validate the interchange, normalize raster assets, and run the system QGIS worker."""
+
+import json
+import math
+import os
+import resource
+import subprocess
+import sys
+from contextlib import closing
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_raw
+from jsonschema import Draft202012Validator
+from PIL import Image
+
+from mcp_cad_core.sandbox import SandboxError, WorkspaceSandbox
+
+from .inspect import MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
+
+MAX_LAYOUT_BYTES = 8 * 1024**2
+MAX_SOURCE_BYTES = 32 * 1024**2
+
+
+class ConversionError(Exception):
+    """Stable tool error code."""
+
+    def __init__(self, code: str, *, qgis_exit_status: int | None = None) -> None:
+        super().__init__(code)
+        self.qgis_exit_status = qgis_exit_status
+
+
+def read_limited(path: Path, limit: int) -> bytes:
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ConversionError("layout_limit_exceeded")
+    return data
+
+
+def finite_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite layout coordinate")
+    return number
+
+
+def load_layout(request: dict) -> dict:
+    try:
+        layout = json.loads(
+            read_limited(Path(request["layout"]), MAX_LAYOUT_BYTES),
+            parse_constant=finite_number,
+            parse_float=finite_number,
+        )
+        if not Draft202012Validator(request["schema"]).is_valid(layout):
+            raise ValueError("Schema validation failed")
+        pages = layout["pages"]
+        if not pages:
+            raise ValueError("No pages")
+        items = [item for page in pages for item in page["items"]]
+        for records in (pages, items, layout["sources"], layout["assets"]):
+            if len({record["id"] for record in records}) != len(records):
+                raise ValueError("Duplicate IDs")
+        if (
+            len(pages) > 32
+            or len(items) > 4000
+            or len(layout["assets"]) > MAX_ASSETS
+            or any(max(page["size_mm"]) > 5000 for page in pages)
+            or sum(len(item.get("path", ())) for item in items) > 20_000
+        ):
+            raise ConversionError("layout_limit_exceeded")
+        return layout
+    except (ValueError, RecursionError, OSError) as exc:
+        raise ConversionError("invalid_layout_template") from exc
+
+
+def file_bytes(sandbox: WorkspaceSandbox, record: dict, limit: int) -> bytes:
+    path = sandbox.resolve(record["path"], must_exist=True, expect=("file",))
+    data = read_limited(path, limit)
+    if sha256(data).hexdigest() != record["sha256"]:
+        raise ValueError("Source hash mismatch")
+    return data
+
+
+def embedded_image(source: bytes, asset: dict) -> Image.Image:
+    locator = asset["provenance"]["locator"]
+    page_index = locator["page"] - 1
+    object_index = locator["object_index"] - 1
+    with pdfium.PdfDocument(source) as document, closing(document[page_index]) as page:
+        for index, obj in enumerate(page.get_objects(max_depth=1)):
+            if index != object_index:
+                continue
+            if not isinstance(obj, pdfium.PdfImage):
+                break
+            width, height = obj.get_px_size()
+            length = pdfium_raw.FPDFImageObj_GetImageDataRaw(obj, None, 0)
+            if width * height > MAX_IMAGE_PIXELS or length > MAX_IMAGE_BYTES:
+                raise ConversionError("layout_limit_exceeded")
+            # Use the same raw-stream fingerprint as the inspector before decoding pixels.
+            if sha256(obj.get_data()).hexdigest() != asset["sha256"]:
+                break
+            # Render masks in native pixel coordinates. QGIS applies the layout rotation.
+            obj.set_matrix(pdfium.PdfMatrix(width, 0, 0, height, 0, 0))
+            bitmap = obj.get_bitmap(render=True, scale_to_original=False)
+            return bitmap.to_pil().convert("RGBA")
+    raise ValueError("Image object missing or changed")
+
+
+def raster_image(sandbox: WorkspaceSandbox, asset: dict) -> Image.Image:
+    data = file_bytes(sandbox, asset, MAX_IMAGE_BYTES)
+    with Image.open(BytesIO(data), formats=["PNG", "JPEG"]) as image:
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ConversionError("layout_limit_exceeded")
+        return image.convert("RGBA")
+
+
+def write_assets(
+    sandbox: WorkspaceSandbox, layout: dict, bundle: Path, diagnostics: list[dict]
+) -> dict:
+    wanted = {
+        item["asset_id"]
+        for page in layout["pages"]
+        for item in page["items"]
+        if item["type"] == "picture"
+    }
+    sources = {source["id"]: source for source in layout["sources"]}
+    assets = sorted(
+        (asset for asset in layout["assets"] if asset["id"] in wanted),
+        key=lambda asset: asset["provenance"]["source_id"],
+    )
+    files = {}
+    last_source = None
+    pdf = b""
+    total_pixels = 0
+    for asset in assets:
+        asset_id = asset["id"]
+        try:
+            if asset["hash_basis"] == "pdf_raw_image_stream":
+                source_id = asset["provenance"]["source_id"]
+                if source_id != last_source:
+                    source = sources[source_id]
+                    if source["type"] != "pdf":
+                        raise ValueError("Expected PDF source")
+                    pdf = file_bytes(sandbox, source, MAX_SOURCE_BYTES)
+                    last_source = source_id
+                image = embedded_image(pdf, asset)
+            else:
+                image = raster_image(sandbox, asset)
+        except SandboxError as exc:
+            if exc.code in {"path_traversal", "path_outside_workspace"}:
+                raise ConversionError(exc.code) from exc
+        except (
+            KeyError,
+            IndexError,
+            ValueError,
+            OSError,
+            Image.DecompressionBombError,
+            pdfium.PdfiumError,
+        ):
+            pass
+        else:
+            total_pixels += image.width * image.height
+            if total_pixels > 32_000_000:
+                raise ConversionError("layout_limit_exceeded")
+            # Generate names independently of source paths and keep PNGs free of source metadata.
+            path = bundle / "assets" / f"image-{len(files) + 1}.png"
+            path.parent.mkdir(exist_ok=True)
+            image.info.clear()
+            image.save(path)
+            files[asset_id] = {
+                "id": asset_id,
+                "path": path.relative_to(bundle).as_posix(),
+                "sha256": sha256(path.read_bytes()).hexdigest(),
+                "source_sha256": asset["sha256"],
+            }
+            continue
+        diagnostics.append({"code": "asset_unavailable", "target_id": asset_id})
+    return files
+
+
+def convert(request_path: Path) -> dict:
+    request = json.loads(request_path.read_text(encoding="utf-8"))
+    layout = load_layout(request)
+    stage = request_path.parent
+    bundle = stage / "bundle"
+    bundle.mkdir()
+    diagnostics = list(layout["diagnostics"])
+    assets = write_assets(WorkspaceSandbox(request["root"]), layout, bundle, diagnostics)
+    job = stage / "qgis.json"
+    job.write_text(
+        json.dumps(
+            {
+                "pages": layout["pages"],
+                "assets": assets,
+                "font_substitutions": request["font_substitutions"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    executable = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
+    result = subprocess.run(
+        [executable, "-I", "-B", str(Path(__file__).with_name("qgis_worker.py")), str(job)],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QGIS_CUSTOM_CONFIG_PATH": str(stage)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=15,
+        check=False,
+    )
+    if result.returncode:
+        code = "qgis_worker_unavailable" if result.returncode == 2 else "qgis_conversion_failed"
+        raise ConversionError(code, qgis_exit_status=result.returncode)
+    report = json.loads((stage / "qgis-result.json").read_text(encoding="utf-8"))
+    diagnostics.extend(report["diagnostics"])
+    if layout["styles"]:
+        diagnostics.append({"code": "layer_styles_unbound"})
+    manifest = {"assets": list(assets.values()), "diagnostics": diagnostics}
+    (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return {
+        "page_count": len(layout["pages"]),
+        "item_count": report["item_count"],
+        "asset_count": len(assets),
+        "diagnostic_count": len(diagnostics),
+    }
+
+
+def main() -> None:
+    resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
+    resource.setrlimit(resource.RLIMIT_CPU, (12, 14))
+    try:
+        report = convert(Path(sys.argv[1]))
+    except ConversionError as exc:
+        report = {"error": str(exc)}
+        if exc.qgis_exit_status is not None:
+            report["qgis_exit_status"] = exc.qgis_exit_status
+    except (MemoryError, subprocess.TimeoutExpired):
+        report = {"error": "layout_limit_exceeded"}
+    except FileNotFoundError:
+        report = {"error": "qgis_worker_unavailable"}
+    except (ValueError, OSError):
+        report = {"error": "qgis_conversion_failed"}
+    sys.stdout.write(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

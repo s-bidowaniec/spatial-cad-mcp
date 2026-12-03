@@ -1065,8 +1065,10 @@ dependencies = [
  "rmcp",
  "roxmltree",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "toml",
 ]

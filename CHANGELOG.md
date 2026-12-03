@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `gis_inspect_template` for read-only PDF layout inspection with paginated neutral
   `layout-template/1` records and source-linked diagnostics.
+- `gis_convert_template` for editable QGIS templates with relocatable assets,
+  configurable font substitutions, and diagnostics for unresolved layout elements.
 
 - `gis_admin_lookup` and `gis_cadastre_lookup` for Germany and Poland, with CRS
   transformation, intersection shares, a provider registry and source attribution.

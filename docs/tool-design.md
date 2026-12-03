@@ -23,7 +23,8 @@ tool *output* are consumed by LLMs whose context is expensive and finite.
 - Include `duration_ms` in `meta` so agents can reason about cost.
 
 PDF layout inspection uses `gis_inspect_template` for the page summary and item slices.
-See the [layout contract](layout-template.md) for the read-only worker and limits.
+The mutating `gis_convert_template` returns the paths and counts for the new QPT bundle.
+See the [layout contract](layout-template.md) for worker setup and limits.
 
 ## 3. Response envelope
 

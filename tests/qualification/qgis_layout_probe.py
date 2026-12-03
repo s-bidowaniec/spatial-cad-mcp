@@ -15,6 +15,7 @@ from qgis.core import (
     QgsPrintLayout,
     QgsProject,
     QgsReadWriteContext,
+    QgsVectorLayer,
 )
 from qgis.PyQt.QtXml import QDomDocument
 
@@ -25,6 +26,7 @@ def main() -> None:
     app = QgsApplication([], False)
     app.initQgis()
     project = QgsProject()
+    project.addMapLayer(QgsVectorLayer("Point?crs=EPSG:4326", "Existing layer", "memory"))
     layout = QgsPrintLayout(project)
     doc = QDomDocument()
     assert doc.setContent(qpt.read_text(encoding="utf-8"))[0]
@@ -40,6 +42,7 @@ def main() -> None:
     assert isinstance(frame, QgsLayoutItemMap)
     assert frame.keepLayerSet()
     assert frame.layers() == []
+    assert frame.layersToRender() == []
     assert math.isclose(frame.sizeWithUnits().width(), 120 * mm, abs_tol=0.01)
     assert math.isclose(frame.positionWithUnits().y(), 160 * mm, abs_tol=0.01)
     label = layout.itemById(ids["label"])
