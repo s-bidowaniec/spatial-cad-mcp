@@ -12,7 +12,6 @@ try:
     from qgis.core import (
         Qgis,
         QgsApplication,
-        QgsFillSymbol,
         QgsLayoutItem,
         QgsLayoutItemLabel,
         QgsLayoutItemMap,
@@ -38,41 +37,17 @@ try:
         QgsTextRenderer,
     )
     from qgis.PyQt.QtCore import QPointF, Qt
-    from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase, QPainterPath, QPolygonF
+    from qgis.PyQt.QtGui import QFont, QFontDatabase, QPainterPath, QPolygonF
     from qgis.PyQt.QtXml import QDomDocument
+
+    if __package__:
+        from .renderer import color, fill_symbol, paint_string, write_styles
+    else:
+        from renderer import color, fill_symbol, paint_string, write_styles
 except ImportError:
     if __name__ == "__main__":
         sys.exit(2)
     raise
-
-
-def color(paint: dict | None) -> QColor:
-    if paint is None:
-        return QColor(0, 0, 0, 0)
-    components = paint["components"]
-    alpha = paint["alpha"]
-    if paint["space"] == "cmyk":
-        return QColor.fromCmykF(*components, alpha).toRgb()
-    if paint["space"] == "gray":
-        components = components * 3
-    return QColor.fromRgbF(*components, alpha)
-
-
-def paint_string(paint: dict | None) -> str:
-    return ",".join(map(str, color(paint).getRgb()))
-
-
-def fill_symbol(item: dict) -> QgsFillSymbol:
-    stroke = item.get("stroke")
-    return QgsFillSymbol.createSimple(
-        {
-            "color": paint_string(item.get("fill")),
-            "outline_color": paint_string(stroke),
-            "outline_style": "solid" if stroke else "no",
-            "outline_width": str(stroke.get("width_mm", 0) if stroke else 0),
-            "joinstyle": "miter",
-        }
-    )
 
 
 class LayoutBuilder:
@@ -368,8 +343,10 @@ def main() -> None:
     project = QgsProject()
     layout = QgsPrintLayout(project)
     layout.setName("Layout template")
-    builder = LayoutBuilder(layout, json.loads(job.read_text(encoding="utf-8")), bundle)
+    data = json.loads(job.read_text(encoding="utf-8"))
+    builder = LayoutBuilder(layout, data, bundle)
     builder.build()
+    styles = write_styles(data, bundle, builder.diagnostics)
     document = QDomDocument()
     document.appendChild(layout.writeXml(document, QgsReadWriteContext()))
     # Give native items repeatable UUIDs in addition to the public layout-template IDs.
@@ -382,7 +359,9 @@ def main() -> None:
             element.setAttribute("templateUuid", stable)
     (bundle / "layout.qpt").write_text(document.toString(), encoding="utf-8")
     (stage / "qgis-result.json").write_text(
-        json.dumps({"item_count": builder.count, "diagnostics": builder.diagnostics}),
+        json.dumps(
+            {"item_count": builder.count, "diagnostics": builder.diagnostics, "styles": styles}
+        ),
         encoding="utf-8",
     )
 
