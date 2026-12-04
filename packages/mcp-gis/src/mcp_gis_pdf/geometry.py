@@ -66,9 +66,9 @@ def intersection(a: Box, b: Box) -> Box | None:
 
 
 def same_clip_bounds(a: Box, b: Box | None) -> bool:
-    # PDFium stores clip vertices at float32 precision before nested transforms are composed.
+    # Allow for several float32 rounding steps in PDFium's nested transforms.
     return b is not None and all(
-        isclose(x, y, rel_tol=0, abs_tol=1e-5) for x, y in zip(a, b, strict=True)
+        isclose(x, y, rel_tol=1e-6, abs_tol=1e-5) for x, y in zip(a, b, strict=True)
     )
 
 

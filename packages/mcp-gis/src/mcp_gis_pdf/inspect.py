@@ -189,9 +189,8 @@ class PageInspection:
         if clipped is None:
             return False
         edges = straight_edges(commands)
-        if not same_clip_bounds(clipped, box) and not same_clip_bounds(
-            clipped, intersection(box, self.paper)
-        ):
+        matches_box = same_clip_bounds(clipped, box)
+        if not matches_box and not same_clip_bounds(clipped, intersection(box, self.paper)):
             if fill is None or not is_rectangle(edges) or min(extent(clipped)[2:]) <= 0:
                 self.unsupported(index, "unsupported_clip", "Partly clipped path was omitted.")
                 return False
@@ -207,12 +206,13 @@ class PageInspection:
             commands = rectangle_commands(clipped)
             box = clipped
             edges = straight_edges(commands)
+            matches_box = True
         item.update(
             type="line" if len(edges) == 1 and len(commands) == 2 else "path",
             box_mm=extent(clipped),
             path=commands,
         )
-        if not same_clip_bounds(clipped, box):
+        if not matches_box:
             self.unsupported(
                 index, "crop_clipped_object", "Path commands extend beyond the page box."
             )
@@ -233,11 +233,11 @@ class PageInspection:
             item["stroke"] = stroke
             if raw.FPDFPageObj_GetDashCount(obj) > 0:
                 self.unsupported(index, "unsupported_dash", "Dashed stroke pattern was omitted.")
-            elif fill is None and clipped == box:
+            elif fill is None and matches_box:
                 self.edges.extend(
                     edge for edge in edges if edge[0][0] == edge[1][0] or edge[0][1] == edge[1][1]
                 )
-        if clipped == box and is_rectangle(edges):
+        if matches_box and is_rectangle(edges):
             width_mm, height_mm = extent(box)[2:]
             kind = "swatch" if fill is not None and max(width_mm, height_mm) <= 20 else None
             if fill is None and stroke is not None:
