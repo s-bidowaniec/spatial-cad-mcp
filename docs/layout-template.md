@@ -40,20 +40,28 @@ startup or protocol failures, and retry `pdf_worker_busy` after another call fin
   after page rotation. Source boxes retain PDF coordinate values in default units of
   1/72 inch, before `user_unit` and rotation. Positive item angles turn clockwise.
 - Item boxes are axis-aligned. Text baselines are anchored at the run's source
-  origin. Font names and sizes come from the PDF. Paint colors are display sRGB
+  origin. Adjacent glyphs with compatible baselines, paint and font traits are
+  assembled into editable runs. Grouped records keep the original object IDs in
+  `source_item_ids`. Font weight and italic style come from the PDF descriptor
+  and standard font names where available. Paint colors are display sRGB
   and alpha reported by PDFium. Stroke widths use millimetres. A zero width denotes
   a PDF hairline. Ink fraction measures rendered grayscale pixels below 250 out of
   255 on white, with a longest raster edge of about 1,024 pixels and annotations disabled.
 - Outlined rectangles and small filled rectangles are frame and swatch candidates.
   The inspector nodes straight horizontal and vertical rules and proposes rectangular
   cells that share a ruled edge. Inferred records carry diagnostics and need review.
-  Clipping, form XObjects, annotations, dash patterns and other unsupported content
-  can reduce the editable inventory. Review diagnostics alongside the rendered appearance.
+  Nested Form XObjects inherit transforms, rectangular clip paths and observed
+  optional-content group names. Filled rectangles are trimmed to the visible
+  intersection and retain their source locator in the clipping diagnostic.
+  Nonrectangular clip paths, clipped strokes, annotations and dash patterns can
+  reduce the editable inventory. Review diagnostics alongside the rendered appearance.
 - Each picture references a page-local embedded asset with a hash of the raw PDF
   image stream. Its provenance identifies the PDF object for conversion.
   PDF inspection leaves layer renderer styles empty.
 - Order is PDF object paint order followed by derived cells, which do not add ink.
-  Source locators use one-based page and top-level object indices. Item IDs and
+  Source locators use one-based page and top-level object indices. Nested
+  objects also carry `object_path`, the one-based indices from the page to
+  the leaf. Item IDs and
   references are local to the layout. Item slices carry their associated assets and
   diagnostics. The first slice also includes a bounded sample of diagnostics for
   omitted objects. When collecting a page, join items by ID and deduplicate
@@ -69,14 +77,18 @@ converter was qualified on Linux with QGIS 3.44. The GIS server uses
 `MCP_CAD_QGIS_PYTHON` for the headless interpreter and defaults to the system Python
 at `/usr/bin/python3`.
 
-Save the complete `data.layout` as a JSON file in the workspace. Collect every item
-slice for each intended page before conversion. Keep the referenced PDFs in the
-workspace with their original bytes so the worker can verify source and image hashes.
-Use workspace-relative paths for both PDF sources and external image assets.
+Pass a workspace-relative `pdf_path` to extract and convert the full selected PDF
+page. `page` is one-based and defaults to 1. This route includes all the page's
+extracted items, assets and diagnostics without collecting inspection slices.
+Pass `layout_path` instead to convert a complete neutral JSON document, for
+example after editing measurements or assembling several pages. Keep the
+referenced sources at their workspace-relative paths with their original bytes
+so the worker can verify source and image hashes.
 
 ```json
 {
-  "layout_path": "layouts/sample.json",
+  "pdf_path": "layouts/sample.pdf",
+  "page": 1,
   "output_name": "sample-qgis",
   "font_substitutions": {"Example PDF Font": "DejaVu Sans"}
 }
@@ -91,7 +103,11 @@ manifest also lists the PNG copies under `assets/` using paths relative to the
 bundle and records their hashes and conversion diagnostics.
 
 The optional font table maps exact source font names to installed QGIS family
-names. Without an entry, the worker looks for the source family by name. When
+names. QGIS placement uses the native label renderer's baseline metrics and
+applies observed weight and italic style after the family substitution. The
+neutral literal retains its source characters. QPT label text replaces
+XML 1.0-forbidden characters with U+FFFD and records a diagnostic. When no
+substitution is specified, the worker looks for the source family by name. When
 a family is unavailable, the worker uses the system default and reports the
 requested and selected families. Missing, changed or unsupported image assets
 produce a picture outline and diagnostics. External raster assets support
@@ -135,6 +151,7 @@ that operation.
 project and renders it to a temporary PDF. The QPT must use the converter's
 native item and symbol subset, with embedded PNGs. Templates containing
 external resources, HTML, expressions or bound layers return `unsupported_qpt`.
+Malformed XML returns `qpt_xml_syntax` with the parser's reason and location.
 For a layout rendered in its bound project, pass the resulting PDF as
 `candidate_pdf_path` instead of `qpt_path`. All input paths are workspace-relative.
 Both page numbers are one-based and default to 1.
@@ -185,10 +202,19 @@ The selected PDF pages use the same PDF object limits as inspection.
    `output_name`. Supply at least one of `box_mm`, `text`, and `style`.
    The tool publishes `layout.qpt` and `patch.json` in the named output
    directory. The patch records the requested changes and both revision hashes.
+   For a batch, supply `edits` with 1–1,000 entries instead of the top-level
+   element fields. Each entry has a distinct `element_id` and the same typed
+   edit fields as the single-element operation. All edits share one parent
+   hash and one publication. The response includes `edit_count` and includes
+   item summaries for batches of at most 25 elements.
 3. Pass the returned `qpt_path` to `gis_diff_template` with the same
    `reference_pdf_path` and comparison settings. To undo, compare or edit
    starting from the previous QPT and its hash. Repeat with the revised QPT
-   to apply another change.
+   to apply another change. The batch patch includes a relative `parent_qpt`
+   path to the exact parent snapshot and includes `reverse_edits` for batches
+   with a typed inverse. Apply those edits with the published revision hash to
+   undo a supported batch in a new revision. The parent snapshot preserves
+   native style and geometry even when a typed inverse is unavailable.
 
 `box_mm` is `[x, y, width, height]`. The origin is the top-left corner of the
 element on its current page. Width and height are measured along the element's

@@ -38,11 +38,7 @@ struct Style {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AdjustElementParams {
-    /// Standalone QPT path relative to the workspace root.
-    qpt_path: String,
-    /// SHA-256 of the current QPT from gis_list_elements.
-    expected_sha256: String,
+struct ElementEdit {
     /// Stable, case-sensitive ID from gis_list_elements.
     element_id: String,
     /// Page-relative top-left x/y and local width/height in millimetres.
@@ -51,6 +47,25 @@ pub struct AdjustElementParams {
     text: Option<String>,
     /// Typed replacement values for supported style properties.
     style: Option<Style>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdjustElementParams {
+    /// Standalone QPT path relative to the workspace root.
+    qpt_path: String,
+    /// SHA-256 of the current QPT from gis_list_elements.
+    expected_sha256: String,
+    /// Stable ID for a single edit. Omit when using edits.
+    element_id: Option<String>,
+    /// Page-relative top-left x/y and local width/height in millimetres for a single edit.
+    box_mm: Option<[f64; 4]>,
+    /// Replacement plain text for a single edit.
+    text: Option<String>,
+    /// Typed replacement style for a single edit.
+    style: Option<Style>,
+    /// Batch of 1 through 1,000 edits with distinct IDs. Omit all single-edit fields.
+    edits: Option<Vec<ElementEdit>>,
     /// New plain directory name under outputs for the revised QPT and patch.
     output_name: String,
 }
@@ -77,16 +92,41 @@ pub async fn list_elements(sandbox: &WorkspaceSandbox, params: ListElementsParam
 
 pub async fn adjust_element(sandbox: &WorkspaceSandbox, params: AdjustElementParams) -> Envelope {
     let started = Instant::now();
-    let result = elements(
-        sandbox,
-        &params.qpt_path,
-        Some(&params.output_name),
-        json!({
-            "expected_sha256": params.expected_sha256, "element_id": params.element_id,
-            "box_mm": params.box_mm, "text": params.text, "style": params.style,
-        }),
-    )
-    .await;
+    let result = match (params.element_id, params.edits) {
+        (Some(element_id), None) => {
+            let edit = ElementEdit {
+                element_id,
+                box_mm: params.box_mm,
+                text: params.text,
+                style: params.style,
+            };
+            elements(
+                sandbox,
+                &params.qpt_path,
+                Some(&params.output_name),
+                json!({"expected_sha256": params.expected_sha256, "edits": [edit], "batch": false}),
+            )
+            .await
+        }
+        (None, Some(edits))
+            if (1..=1000).contains(&edits.len())
+                && params.box_mm.is_none()
+                && params.text.is_none()
+                && params.style.is_none() =>
+        {
+            elements(
+                sandbox,
+                &params.qpt_path,
+                Some(&params.output_name),
+                json!({"expected_sha256": params.expected_sha256, "edits": edits, "batch": true}),
+            )
+            .await
+        }
+        _ => Err(ToolError::new(
+            "invalid_input",
+            "Use a single element_id or a batch of 1 through 1,000 edits.",
+        )),
+    };
     element_envelope("gis_adjust_element", result, started)
 }
 
@@ -120,7 +160,14 @@ async fn elements(
     .map_err(|_| stage_error())?;
     let request = stage.path().join("request.json");
     job["qpt"] = json!(input);
-    fs::write(&request, job.to_string()).map_err(|_| stage_error())?;
+    let bytes = job.to_string();
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err(ToolError::new(
+            "layout_limit_exceeded",
+            "Reduce the adjustment request size.",
+        ));
+    }
+    fs::write(&request, bytes).map_err(|_| stage_error())?;
     let mut report = run_worker(&request, "mcp_gis_pdf.adjust").await?;
     if let (Some(output), Some(name)) = (output, name) {
         publish_bundle(&stage.path().join("bundle"), &output)?;

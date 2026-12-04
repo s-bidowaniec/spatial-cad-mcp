@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from ctypes import byref, c_float
 from dataclasses import dataclass
-from math import atan2, degrees
+from math import atan2, degrees, isclose
 from typing import TypedDict
 
 import pypdfium2 as pdfium
@@ -60,15 +60,46 @@ def extent(box: Box) -> Box:
     return x0, y0, x1 - x0, y1 - y0
 
 
-def path_commands(obj: pdfium.PdfObject, space: PageSpace) -> list[Command] | None:
+def intersection(a: Box, b: Box) -> Box | None:
+    result = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return result if result[0] <= result[2] and result[1] <= result[3] else None
+
+
+def same_clip_bounds(a: Box, b: Box | None) -> bool:
+    # Allow for several float32 rounding steps in PDFium's nested transforms.
+    return b is not None and all(
+        isclose(x, y, rel_tol=1e-6, abs_tol=1e-5) for x, y in zip(a, b, strict=True)
+    )
+
+
+def rectangle_commands(box: Box) -> list[Command]:
+    left, top, right, bottom = box
+    return [
+        {"op": "M", "points_mm": [(left, top)]},
+        {"op": "L", "points_mm": [(right, top)]},
+        {"op": "L", "points_mm": [(right, bottom)]},
+        {"op": "L", "points_mm": [(left, bottom)]},
+        {"op": "Z", "points_mm": []},
+    ]
+
+
+def path_commands(
+    obj: pdfium.PdfObject, space: PageSpace, matrix: pdfium.PdfMatrix
+) -> list[Command] | None:
     count = raw.FPDFPath_CountSegments(obj)
     if not 0 < count <= MAX_PATH_SEGMENTS:
         return None
-    matrix = obj.get_matrix()
+    return decode_segments(
+        (raw.FPDFPath_GetPathSegment(obj, index) for index in range(count)), space, matrix
+    )
+
+
+def decode_segments(
+    segments: Iterable, space: PageSpace, matrix: pdfium.PdfMatrix
+) -> list[Command] | None:
     commands: list[Command] = []
     controls: list[Point] = []
-    for index in range(count):
-        segment = raw.FPDFPath_GetPathSegment(obj, index)
+    for segment in segments:
         x, y = c_float(), c_float()
         if not raw.FPDFPathSegment_GetPoint(segment, byref(x), byref(y)):
             return None

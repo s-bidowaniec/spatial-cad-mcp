@@ -52,6 +52,7 @@
           "properties": {
             "page": {"type": "integer", "minimum": 1},
             "object_index": {"type": "integer", "minimum": 1},
+            "object_path": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"type": "integer", "minimum": 1}},
             "record": {"type": "string"},
             "field": {"type": "string"}
           }
@@ -118,7 +119,9 @@
         "literal": {"type": "string"}, "field_ref": {"type": "string"},
         "baseline_mm": {"$ref": "#/$defs/point"},
         "font": {"type": ["string", "null"]},
-        "size_pt": {"type": ["number", "null"], "exclusiveMinimum": 0}
+        "size_pt": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "weight": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "italic": {"type": "boolean"}
       }
     },
     "command": {
@@ -153,6 +156,7 @@
         "fill_rule": {"enum": ["nonzero", "even_odd"]},
         "text": {"$ref": "#/$defs/text"},
         "asset_id": {"$ref": "#/$defs/id"},
+        "source_item_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
         "layer_roles": {"type": "array", "items": {"$ref": "#/$defs/id"}}
       },
       "allOf": [

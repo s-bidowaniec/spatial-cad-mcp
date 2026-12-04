@@ -171,6 +171,31 @@ def summary(item, key, paper):
     return row
 
 
+def inside_page(item, paper) -> bool:
+    bounds = item.mapToScene(item.rect()).boundingRect().translated(-paper.pos())
+    return (
+        bounds.left() >= -TOLERANCE_MM
+        and bounds.top() >= -TOLERANCE_MM
+        and bounds.right() <= paper.rect().width() + TOLERANCE_MM
+        and bounds.bottom() <= paper.rect().height() + TOLERANCE_MM
+    )
+
+
+def inverse_edit(item, paper, edit: dict) -> dict | None:
+    # Typed style setters can enable previously disabled native paint. The
+    # parent snapshot preserves these states, along with out-of-page positions.
+    if edit["style"] or (edit["box_mm"] is not None and not inside_page(item, paper)):
+        return None
+    inverse = {"element_id": edit["element_id"]}
+    if edit["box_mm"] is not None:
+        inverse["box_mm"] = box_mm(item, paper)
+    if edit["text"] is not None:
+        if not isinstance(item, QgsLayoutItemLabel):
+            return None
+        inverse["text"] = item.text()
+    return inverse
+
+
 def apply_patch(item, paper, job):
     if item.isLocked():
         raise AdjustmentError("layout_element_not_editable")
@@ -194,14 +219,7 @@ def apply_patch(item, paper, job):
         actual = box_mm(item, paper)
         if not all(isclose(a, b, abs_tol=TOLERANCE_MM) for a, b in zip(actual, box, strict=True)):
             raise AdjustmentError("layout_element_not_editable")
-        bounds = item.mapToScene(item.rect()).boundingRect().translated(-paper.pos())
-        if (
-            item.page() != page
-            or bounds.left() < -TOLERANCE_MM
-            or bounds.top() < -TOLERANCE_MM
-            or bounds.right() > paper.rect().width() + TOLERANCE_MM
-            or bounds.bottom() > paper.rect().height() + TOLERANCE_MM
-        ):
+        if item.page() != page or not inside_page(item, paper):
             raise AdjustmentError("layout_element_out_of_bounds")
     if text is not None:
         item.setText(text)
@@ -226,7 +244,11 @@ def main() -> int:
     if not loaded:
         return 1
     try:
-        rows = []
+        rows, reverse_edits = [], []
+        edits = job.get("edits", {})
+        out = QDomDocument()
+        root = out.createElement("Layout")
+        out.appendChild(root)
         by_id = {item.id(): item for item in items if type(item) in KINDS}
         for key, worker_id in job["targets"].items():
             item = by_id.get(worker_id)
@@ -235,16 +257,17 @@ def main() -> int:
             paper = layout.pageCollection().page(item.page())
             if paper is None:
                 raise AdjustmentError("layout_element_out_of_bounds")
-            if "element_id" in job:
-                apply_patch(item, paper, job)
-                out = QDomDocument()
-                root = out.createElement("Layout")
-                out.appendChild(root)
+            if key in edits:
+                edit = edits[key]
+                if job["batch"]:
+                    reverse_edits.append(inverse_edit(item, paper, edit))
+                apply_patch(item, paper, edit)
                 if not item.writeXml(root, out, context):
                     return 1
-                (stage / "element.xml").write_text(out.toString(), encoding="utf-8")
             rows.append(summary(item, key, paper))
-        result = {"items": rows}
+        if edits:
+            (stage / "elements.xml").write_text(out.toString(), encoding="utf-8")
+        result = {"items": rows, "reverse_edits": reverse_edits}
     except AdjustmentError as exc:
         result = {"error": str(exc)}
     (stage / "element-result.json").write_text(

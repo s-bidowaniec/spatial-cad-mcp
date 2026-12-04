@@ -3,33 +3,41 @@
 import json
 import math
 import os
+import re
 import resource
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
+from itertools import islice
 from pathlib import Path
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_raw
 from jsonschema import Draft202012Validator
 from PIL import Image
+from pypdf.errors import PyPdfError
 
 from mcp_cad_core.sandbox import SandboxError, WorkspaceSandbox
 
-from .inspect import MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
+from .inspect import MAX_ASSETS, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, LimitExceeded
+from .pdf_source import MAX_PDF_BYTES, MissingPage, inspect_pdf
 
 MAX_LAYOUT_BYTES = 8 * 1024**2
-MAX_SOURCE_BYTES = 32 * 1024**2
+MAX_SOURCE_BYTES = MAX_PDF_BYTES
 
 
 class ConversionError(Exception):
     """Stable tool error code."""
 
-    def __init__(self, code: str, *, qgis_exit_status: int | None = None) -> None:
+    def __init__(
+        self, code: str, *, qgis_exit_status: int | None = None, detail: str | None = None
+    ) -> None:
         super().__init__(code)
         self.qgis_exit_status = qgis_exit_status
+        self.detail = detail
 
 
 def read_limited(path: Path, limit: int) -> bytes:
@@ -47,12 +55,46 @@ def finite_number(value: str) -> float:
     return number
 
 
-def load_layout(request: dict) -> dict:
+def pdf_layout(request: dict, path: Path) -> dict:
     try:
-        layout = json.loads(
-            read_limited(Path(request["layout"]), MAX_LAYOUT_BYTES),
-            parse_constant=finite_number,
-            parse_float=finite_number,
+        relative = path.relative_to(request["root"]).as_posix()
+        if "\\" in relative or re.match(r"[A-Za-z]:", relative):
+            raise ConversionError("invalid_input")
+        data = read_limited(path, MAX_PDF_BYTES)
+        layout = inspect_pdf(data, relative, request["pdf_page"])["layout"]
+        # Apply the same JSON size and schema limits as file input.
+        encoded = json.dumps(layout, allow_nan=False, separators=(",", ":"))
+        if len(encoded) > MAX_LAYOUT_BYTES:
+            raise ConversionError("layout_limit_exceeded")
+        return json.loads(encoded)
+    except MissingPage as exc:
+        raise ConversionError("invalid_input") from exc
+    except LimitExceeded as exc:
+        raise ConversionError("layout_limit_exceeded") from exc
+    except (
+        PyPdfError,
+        pdfium.PdfiumError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        IndexError,
+        OSError,
+    ) as exc:
+        raise ConversionError("cannot_open_pdf") from exc
+
+
+def load_layout(request: dict) -> dict:
+    path = Path(request["source"])
+    try:
+        layout = (
+            pdf_layout(request, path)
+            if request["pdf_page"] is not None
+            else json.loads(
+                read_limited(path, MAX_LAYOUT_BYTES),
+                parse_constant=finite_number,
+                parse_float=finite_number,
+            )
         )
         if not Draft202012Validator(request["schema"]).is_valid(layout):
             raise ValueError("Schema validation failed")
@@ -87,24 +129,25 @@ def file_bytes(sandbox: WorkspaceSandbox, record: dict, limit: int) -> bytes:
 def embedded_image(source: bytes, asset: dict) -> Image.Image:
     locator = asset["provenance"]["locator"]
     page_index = locator["page"] - 1
-    object_index = locator["object_index"] - 1
+    indices = locator.get("object_path") or [locator["object_index"]]
     with pdfium.PdfDocument(source) as document, closing(document[page_index]) as page:
-        for index, obj in enumerate(page.get_objects(max_depth=1)):
-            if index != object_index:
-                continue
-            if not isinstance(obj, pdfium.PdfImage):
-                break
+        obj = None
+        for position in indices:
+            if obj is not None and obj.type != pdfium_raw.FPDF_PAGEOBJ_FORM:
+                raise ValueError("Image object missing or changed")
+            obj = next(islice(page.get_objects(max_depth=1, form=obj), position - 1, None), None)
+            if obj is None:
+                raise ValueError("Image object missing or changed")
+        if isinstance(obj, pdfium.PdfImage):
             width, height = obj.get_px_size()
             length = pdfium_raw.FPDFImageObj_GetImageDataRaw(obj, None, 0)
             if width * height > MAX_IMAGE_PIXELS or length > MAX_IMAGE_BYTES:
                 raise ConversionError("layout_limit_exceeded")
             # Use the same raw-stream fingerprint as the inspector before decoding pixels.
-            if sha256(obj.get_data()).hexdigest() != asset["sha256"]:
-                break
-            # Render masks in native pixel coordinates. QGIS applies the layout rotation.
-            obj.set_matrix(pdfium.PdfMatrix(width, 0, 0, height, 0, 0))
-            bitmap = obj.get_bitmap(render=True, scale_to_original=False)
-            return bitmap.to_pil().convert("RGBA")
+            if sha256(obj.get_data()).hexdigest() == asset["sha256"]:
+                obj.set_matrix(pdfium.PdfMatrix(width, 0, 0, height, 0, 0))
+                with closing(obj.get_bitmap(render=True, scale_to_original=False)) as bitmap:
+                    return bitmap.to_pil().convert("RGBA")
     raise ValueError("Image object missing or changed")
 
 
@@ -207,6 +250,10 @@ def convert(request_path: Path) -> dict:
         encoding="utf-8",
     )
     run_qgis("qgis_worker.py", job, "qgis_conversion_failed")
+    try:
+        ET.fromstring(read_limited(bundle / "layout.qpt", MAX_LAYOUT_BYTES))
+    except ET.ParseError as exc:
+        raise ConversionError("qgis_conversion_failed") from exc
     report = json.loads((stage / "qgis-result.json").read_text(encoding="utf-8"))
     diagnostics.extend(report["diagnostics"])
     if layout["styles"]:

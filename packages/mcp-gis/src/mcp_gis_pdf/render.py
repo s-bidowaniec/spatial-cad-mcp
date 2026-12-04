@@ -188,7 +188,13 @@ def validate_qpt(data: bytes, dpi: int) -> ET.Element:
                 elif child.tag == "customproperties":
                     parent.remove(child)
         return root
-    except (ET.ParseError, KeyError, ValueError, OSError) as exc:
+    except ET.ParseError as exc:
+        raise ConversionError("qpt_xml_syntax", detail=str(exc)) from exc
+    except UnicodeDecodeError as exc:
+        raise ConversionError(
+            "qpt_xml_syntax", detail=f"Invalid UTF-8 at byte {exc.start}."
+        ) from exc
+    except (KeyError, ValueError, OSError) as exc:
         raise ConversionError("unsupported_qpt") from exc
 
 

@@ -18,14 +18,18 @@ def adjust(request: Path) -> dict:
     job = json.loads(request.read_text(encoding="utf-8"))
     data = read_limited(Path(job["qpt"]), MAX_LAYOUT_BYTES)
     digest = sha256(data).hexdigest()
-    editing = "element_id" in job
+    editing = "edits" in job
     if editing:
         expected = job["expected_sha256"]
         if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
             raise ConversionError("invalid_adjustment")
         if expected.lower() != digest:
             raise ConversionError("stale_layout_revision")
-        validate_patch(job)
+        edits = {edit["element_id"]: edit for edit in job["edits"]}
+        if len(edits) != len(job["edits"]):
+            raise ConversionError("invalid_adjustment")
+        for edit in edits.values():
+            validate_patch(edit)
 
     clean = validate_qpt(data, 36)
     # Use stable document order, independently of selection or scene stacking.
@@ -41,10 +45,10 @@ def adjust(request: Path) -> dict:
     ):
         raise ConversionError("ambiguous_layout_elements")
     if editing:
-        target = job["element_id"]
-        if target not in targets:
+        if edits.keys() - targets.keys():
             raise ConversionError("layout_element_not_found")
-        keys = [target]
+        keys = list(edits)
+        job["edits"] = edits
     else:
         offset, limit = job["offset"], job["limit"]
         keys = list(targets)[offset : offset + limit]
@@ -73,17 +77,51 @@ def adjust(request: Path) -> dict:
 
     # Keep untouched items and layout settings verbatim at the XML element level.
     original = ET.fromstring(data.decode("utf-8"))
-    node = targets[target]
-    old = next(
-        element
-        for element in original.findall("./LayoutItem")
-        if element.get("uuid") == node.get("uuid")
-    )
-    revised = ET.fromstring(read_limited(stage / "element.xml", MAX_LAYOUT_BYTES)).find(
-        "LayoutItem"
-    )
-    if revised is None:
+    selected = {targets[key].get("uuid"): worker_ids[key] for key in keys}
+    written = ET.fromstring(read_limited(stage / "elements.xml", MAX_LAYOUT_BYTES))
+    revised_nodes = {node.get("id"): node for node in written.findall("./LayoutItem")}
+    if revised_nodes.keys() != set(selected.values()):
         raise ConversionError("qgis_adjustment_failed")
+    for index, old in enumerate(original):
+        worker_id = selected.get(old.get("uuid")) if old.tag == "LayoutItem" else None
+        if worker_id is not None:
+            revised = revised_nodes[worker_id]
+            restore_metadata(old, revised)
+            original[index] = revised
+    output = ET.tostring(original, encoding="utf-8")
+    if len(output) > MAX_LAYOUT_BYTES:
+        raise ConversionError("layout_limit_exceeded")
+    validate_qpt(output, 36)
+    bundle = stage / "bundle"
+    bundle.mkdir()
+    (bundle / "layout.qpt").write_bytes(output)
+    revision = {"qpt_sha256": sha256(output).hexdigest(), "parent_sha256": digest}
+    forward = [
+        {key: value for key, value in edit.items() if value is not None} for edit in edits.values()
+    ]
+    if job["batch"]:
+        # Preserve the exact parent for changes with no typed inverse, such as
+        # enabling a previously disabled frame or replacing an out-of-page box.
+        (bundle / "parent.qpt").write_bytes(data)
+        reverse = reversible_edits(result["reverse_edits"])
+        patch = {
+            "edits": forward,
+            "reverse_edits": reverse,
+            "parent_qpt": "parent.qpt",
+        }
+        response = {**revision, "edit_count": len(forward)}
+        if len(forward) <= 25:
+            response["items"] = result["items"]
+    else:
+        patch = forward[0]
+        response = {**revision, "item": result["items"][0]}
+    (bundle / "patch.json").write_text(
+        json.dumps({**revision, **patch}, indent=2) + "\n", encoding="utf-8"
+    )
+    return response
+
+
+def restore_metadata(old: ET.Element, revised: ET.Element) -> None:
     for key in ("id", "uuid", "templateUuid"):
         if key in old.attrib:
             revised.set(key, old.attrib[key])
@@ -100,24 +138,17 @@ def adjust(request: Path) -> dict:
         attributes = sorted(element.attrib.items())
         element.attrib.clear()
         element.attrib.update(attributes)
-    index = list(original).index(old)
-    original.remove(old)
-    original.insert(index, revised)
-    output = ET.tostring(original, encoding="utf-8")
-    if len(output) > MAX_LAYOUT_BYTES:
-        raise ConversionError("layout_limit_exceeded")
-    validate_qpt(output, 36)
-    bundle = stage / "bundle"
-    bundle.mkdir()
-    (bundle / "layout.qpt").write_bytes(output)
-    patch = {
-        key: job[key] for key in ("element_id", "box_mm", "text", "style") if job[key] is not None
-    }
-    revision = {"qpt_sha256": sha256(output).hexdigest(), "parent_sha256": digest}
-    (bundle / "patch.json").write_text(
-        json.dumps({**revision, **patch}, indent=2) + "\n", encoding="utf-8"
-    )
-    return {**revision, "item": result["items"][0]}
+
+
+def reversible_edits(edits: list[dict | None]) -> list[dict] | None:
+    for edit in edits:
+        if edit is None:
+            return None
+        try:
+            validate_patch({"box_mm": None, "style": None, "text": None, **edit})
+        except ConversionError:
+            return None
+    return edits
 
 
 def validate_patch(job: dict) -> None:
@@ -154,7 +185,7 @@ def main() -> None:
     try:
         report = adjust(Path(sys.argv[1]))
     except ConversionError as exc:
-        report = {"error": str(exc)}
+        report = {"error": str(exc), "detail": exc.detail}
     except (MemoryError, subprocess.TimeoutExpired):
         report = {"error": "layout_limit_exceeded"}
     except FileNotFoundError:

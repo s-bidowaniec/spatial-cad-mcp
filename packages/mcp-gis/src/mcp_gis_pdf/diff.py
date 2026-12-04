@@ -171,9 +171,7 @@ def diff(request_path: Path) -> dict:
 
     def clipped(diagnostics):
         return {
-            entry["provenance"]["locator"].get("object_index")
-            for entry in diagnostics
-            if entry["code"] == "crop_clipped_object"
+            entry["target_id"] for entry in diagnostics if entry["code"] == "crop_clipped_object"
         }
 
     vector, details = compare_vectors(
@@ -227,7 +225,7 @@ def main() -> None:
     try:
         report = diff(Path(sys.argv[1]))
     except ConversionError as exc:
-        report = {"error": str(exc), "qgis_exit_status": exc.qgis_exit_status}
+        report = {"error": str(exc), "qgis_exit_status": exc.qgis_exit_status, "detail": exc.detail}
     except (LimitExceeded, MemoryError, subprocess.TimeoutExpired):
         report = {"error": "layout_limit_exceeded"}
     except FileNotFoundError:
