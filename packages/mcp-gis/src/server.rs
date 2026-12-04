@@ -205,7 +205,7 @@ impl GisServer {
     }
 
     #[tool(
-        description = "Mutating. Convert a PDF page or a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest. The bundle contains empty map frames for subsequent binding."
+        description = "Mutating. Convert a PDF page or a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest and QML for supported renderers. The bundle contains empty map frames for subsequent binding."
     )]
     pub async fn gis_convert_template(
         &self,

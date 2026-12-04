@@ -28,7 +28,7 @@ pub struct ConvertTemplateParams {
     pdf_path: Option<String>,
     /// One-based PDF page, defaults to 1. Only used with pdf_path.
     page: Option<u32>,
-    /// New plain directory name under outputs. The bundle contains layout.qpt and manifest.json.
+    /// New plain directory name under outputs for layout.qpt, manifest.json and any QML styles.
     output_name: String,
     /// Exact PDF font name to installed QGIS family. Defaults to an empty table.
     #[serde(default)]
@@ -103,6 +103,8 @@ async fn convert(
         "page_count": report["page_count"],
         "item_count": report["item_count"],
         "asset_count": report["asset_count"],
+        "style_count": report["style_count"],
+        "unsupported_style_count": report["unsupported_style_count"],
         "diagnostic_count": report["diagnostic_count"],
     }))
 }
@@ -257,7 +259,7 @@ fn worker_error(code: &str) -> ToolError {
         ),
         "layout_limit_exceeded" => (
             "layout_limit_exceeded",
-            "Reduce the number or size of pages, items or assets.",
+            "Reduce the number or size of pages, items, assets or styles.",
         ),
         "path_traversal" => (
             "path_traversal",

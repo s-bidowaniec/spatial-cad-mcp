@@ -96,7 +96,7 @@ so the worker can verify source and image hashes.
 
 `gis_convert_template` publishes a new bundle in `outputs/<output_name>/`.
 The response gives the workspace-relative paths of `layout.qpt` and
-`manifest.json`, along with page, item, asset and diagnostic counts. The QPT
+`manifest.json`, along with page, item, asset, style and diagnostic counts. The QPT
 contains native editable labels, map frames, shapes and linework. Pictures
 contain embedded PNG bytes so they can be reopened after moving the QPT. The
 manifest also lists the PNG copies under `assets/` using paths relative to the
@@ -119,11 +119,12 @@ always contain `code`, `message` and `provenance`, with `target_id` where applic
 Map frames are empty until binding. When binding a frame to layers, clear its
 data-defined Layers override and set the intended layer list, CRS and extent.
 Legend, scale and north-arrow geometry stays static. Field references appear
-as editable placeholders and layer styles await binding.
+as editable placeholders. Apply the QML styles to the corresponding layers when binding.
 
 The converter caps the JSON at 8 MiB, the layout at 32 pages and 4,000 items,
-the assets at 64 entries and 32 million total decoded pixels, and the worker at
-25 seconds. It stages the bundle and publishes it as a unit.
+the assets at 64 entries and 32 million total decoded pixels, the styles at
+100 entries and 2,000 total classes, and the worker at 25 seconds. It stages
+the bundle and publishes it as a unit.
 `invalid_layout_template` means the input failed validation.
 `qgis_worker_unavailable` means the required Python worker could not start.
 `qgis_conversion_failed` reports a QGIS conversion failure.
@@ -132,6 +133,49 @@ another layout job finishes. Use a new bundle name after `output_exists`.
 Bundle publication uses an atomic no-replace directory rename qualified on Linux.
 `layout_publication_unavailable` indicates that the platform or filesystem lacks
 that operation.
+
+### Generate layer styles
+
+The [layout-template/1 schema](../schemas/layout-template.v1.schema.json) accepts
+style records with a unique `id`, a logical `layer_role`, provenance and a
+renderer. The order of `classes` defines the legend order. Give each class an
+explicit label and one simple symbol with its color, or use `swatch_id` to take
+fill paint from a swatch item on any page. Swatch references support polygon
+fills and raster classes. PDF inspection provides the swatch items. The caller
+supplies the field or band, typed category values or interval bounds and
+inclusivity. A direct PDF conversion retains the static swatches in the QPT.
+
+| Renderer type | Supported translation |
+| --- | --- |
+| `single_symbol` | One simple fill, solid line or circle marker. Lines and markers require a positive `size_mm`. |
+| `unique_value` | A literal field and distinct nonempty text values or distinct signed 32-bit integer values. Use one value type throughout. Unmatched and null features are transparent. |
+| `graduated` | A literal numeric field and non-overlapping finite intervals with explicit `lower_inclusive` and `upper_inclusive` flags. QGIS rules preserve order and allow gaps. Unmatched and null features are transparent. |
+| `classified_raster` | A one-based `band` and ascending contiguous intervals with closed upper bounds. The first lower bound can be open or closed. Subsequent lower bounds are open. Values outside the range and missing pixels are transparent. |
+
+Vector classes use the same geometry type throughout a style. Color alpha
+combines with optional renderer `opacity`, which defaults to 1. Raster
+`no_data` can specify `{"behavior":"transparent","value":-999}` to make an
+additional band value transparent. The lower cutoff and extra no-data value
+use QGIS raster transparency, which compares pixel values with an absolute
+tolerance of four double-precision machine epsilons. The upper breaks
+are serialized at full double precision.
+
+The manifest lists style results in input order. A result with
+`status: "written"` gives the bundle-relative `styles/style-N.qml` path.
+Apply it to a layer with the matching geometry and field type or raster band.
+A result with `status: "unsupported"` has a source-linked
+`unsupported_renderer` diagnostic with the reason. The response includes
+`style_count` and `unsupported_style_count`. No project or dataset is needed
+to write QML.
+
+SLYR Community Edition offers LYR-to-QML conversion for vector and raster
+inputs. Its published 7.2.0 package carries GPL-2.0-or-later notices for the
+QGIS processing code, with separate terms for its parser. The neutral style
+path uses PyQGIS without a SLYR dependency. The comparison covers documented
+capabilities and the published package license. A licensed ArcGIS fixture and
+LYR rendering comparison remain part of the future sidecar work.
+[SLYR tools](https://slyr.north-road.com/user_guide/tools.html)
+· [Community Edition 7.2.0](https://plugins.qgis.org/plugins/slyr_community/version/7.2.0/)
 
 ## Compare a layout with a reference PDF
 

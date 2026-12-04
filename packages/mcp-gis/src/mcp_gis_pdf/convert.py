@@ -102,13 +102,15 @@ def load_layout(request: dict) -> dict:
         if not pages:
             raise ValueError("No pages")
         items = [item for page in pages for item in page["items"]]
-        for records in (pages, items, layout["sources"], layout["assets"]):
+        for records in (pages, items, layout["sources"], layout["assets"], layout["styles"]):
             if len({record["id"] for record in records}) != len(records):
                 raise ValueError("Duplicate IDs")
         if (
             len(pages) > 32
             or len(items) > 4000
             or len(layout["assets"]) > MAX_ASSETS
+            or len(layout["styles"]) > 100
+            or sum(len(style["renderer"].get("classes", [])) for style in layout["styles"]) > 2000
             or any(max(page["size_mm"]) > 5000 for page in pages)
             or sum(len(item.get("path", ())) for item in items) > 20_000
         ):
@@ -244,47 +246,39 @@ def convert(request_path: Path) -> dict:
             {
                 "pages": layout["pages"],
                 "assets": assets,
+                "styles": layout["styles"],
                 "font_substitutions": request["font_substitutions"],
             }
         ),
         encoding="utf-8",
     )
-    run_qgis("qgis_worker.py", job, "qgis_conversion_failed")
+    run_qgis("qgis_layout/build.py", job, "qgis_conversion_failed", local_imports=True)
     try:
         ET.fromstring(read_limited(bundle / "layout.qpt", MAX_LAYOUT_BYTES))
     except ET.ParseError as exc:
         raise ConversionError("qgis_conversion_failed") from exc
     report = json.loads((stage / "qgis-result.json").read_text(encoding="utf-8"))
     diagnostics.extend(report["diagnostics"])
-    if layout["styles"]:
-        fallback_provenance = {
-            "source_id": "conversion",
-            "locator": {"field": "styles"},
-            "status": "unsupported",
-        }
-        diagnostics.extend(
-            {
-                "code": "layer_styles_unbound",
-                "message": "The layer style requires a bound project layer.",
-                "target_id": style["id"],
-                "provenance": style.get("provenance", fallback_provenance),
-            }
-            for style in layout["styles"]
-        )
-    manifest = {"assets": list(assets.values()), "diagnostics": diagnostics}
+    styles = report["styles"]
+    manifest = {"assets": list(assets.values()), "styles": styles, "diagnostics": diagnostics}
     (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return {
         "page_count": len(layout["pages"]),
         "item_count": report["item_count"],
         "asset_count": len(assets),
+        "style_count": sum(style["status"] == "written" for style in styles),
+        "unsupported_style_count": sum(style["status"] == "unsupported" for style in styles),
         "diagnostic_count": len(diagnostics),
     }
 
 
-def run_qgis(worker: str, job: Path, failure: str) -> None:
+def run_qgis(worker: str, job: Path, failure: str, *, local_imports: bool = False) -> None:
     executable = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
+    # Keep environment and user-site isolation. The layout worker's dedicated
+    # script directory supplies its helper module without shadowing stdlib names.
+    isolation = ["-E", "-s"] if local_imports else ["-I"]
     result = subprocess.run(
-        [executable, "-I", "-B", str(Path(__file__).with_name(worker)), str(job)],
+        [executable, *isolation, "-B", str(Path(__file__).parent / worker), str(job)],
         env={
             **os.environ,
             "QT_QPA_PLATFORM": "offscreen",

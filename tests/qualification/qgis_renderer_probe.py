@@ -43,7 +43,9 @@ def raster(path, values):
     crs = osr.SpatialReference()
     crs.ImportFromEPSG(3857)
     data.SetProjection(crs.ExportToWkt())
-    data.GetRasterBand(1).Fill(9)
+    data.GetRasterBand(1).WriteRaster(
+        0, 0, len(values), 1, array("d", range(len(values))).tobytes()
+    )
     band = data.GetRasterBand(2)
     band.SetNoDataValue(-999)
     band.WriteRaster(0, 0, len(values), 1, array("d", values).tobytes())
@@ -76,6 +78,7 @@ def check(layer, qml, labels, expected):
 
 
 def main():
+    gdal.UseExceptions()
     categories, graduated, classified = map(Path, sys.argv[1:])
     app = QgsApplication([], False)
     app.initQgis()
@@ -92,10 +95,13 @@ def main():
         [CLEAR, RED_HALF, RED_HALF, (0, 0, 255), (0, 0, 255), CLEAR, CLEAR],
     )
     check(
-        raster(classified.parent.parent.parent / "sample.tif", [-1, 0, 4, 5, 5.01, 10, 11, -999]),
+        raster(
+            classified.parent.parent.parent / "sample.tif",
+            [-1, 0, 4, 5, 5.000000000000001, 5.000000000000002, 10, 11, -999],
+        ),
         classified,
         ["Low", "High"],
-        [CLEAR, RED_QUARTER, CLEAR, RED_QUARTER, BLUE_HALF, BLUE_HALF, CLEAR, CLEAR],
+        [CLEAR, RED_QUARTER, CLEAR, RED_QUARTER, RED_QUARTER, BLUE_HALF, BLUE_HALF, CLEAR, CLEAR],
     )
 
 

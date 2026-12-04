@@ -199,19 +199,22 @@
           "type": "object", "required": ["type"], "additionalProperties": false,
           "properties": {
             "type": {"enum": ["single_symbol", "unique_value", "graduated", "classified_raster", "unsupported"]},
-            "field": {"type": ["string", "null"]}, "opacity": {"$ref": "#/$defs/ratio"},
+            "field": {"type": ["string", "null"], "description": "Literal target vector field name."},
+            "band": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "One-based target raster band."},
+            "opacity": {"$ref": "#/$defs/ratio"},
             "symbol_layers": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
             "no_data": {
               "type": ["object", "null"], "required": ["behavior"], "additionalProperties": false,
               "properties": {"behavior": {"enum": ["transparent", "symbol"]}, "value": {"type": ["number", "null"]}, "color": {"$ref": "#/$defs/color"}}
             },
-            "classes": {"type": "array", "items": {
+            "classes": {"type": "array", "description": "Class records in source legend order.", "items": {
               "type": "object", "additionalProperties": false,
               "properties": {
                 "value": {"type": ["string", "number", "boolean", "null"]},
                 "lower": {"type": ["number", "null"]}, "upper": {"type": ["number", "null"]},
                 "lower_inclusive": {"type": ["boolean", "null"]}, "upper_inclusive": {"type": ["boolean", "null"]},
                 "label": {"type": "string"},
+                "swatch_id": {"$ref": "#/$defs/id", "description": "Layout swatch supplying fill paint after the class semantics are explicitly assigned."},
                 "symbol_layers": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
               }
             }}

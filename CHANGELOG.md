@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `layout-template/1` records and source-linked diagnostics.
 - `gis_convert_template` for editable QGIS templates with relocatable assets,
   configurable font substitutions, and diagnostics for unresolved layout elements.
+- `gis_convert_template` also emits QML for supported neutral vector and raster
+  renderers, including explicitly bound PDF swatches and unsupported style results.
 
 - `gis_diff_template` for physical-grid pixel and vector comparison of a QGIS
   layout or rendered PDF against a reference PDF, with overlay and heatmap output.

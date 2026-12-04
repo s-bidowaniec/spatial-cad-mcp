@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from reportlab.pdfgen.canvas import Canvas
 
 from .test_qgis_layout_stdio import OFFSCREEN, QGIS_PYTHON, qgis_available
 from .test_stdio import call, connect
@@ -40,31 +41,13 @@ def test_renderer_qml(commands, tmp_path, monkeypatch):
         pytest.skip("System PyQGIS is required")
     monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
     monkeypatch.setenv("MCP_CAD_QGIS_PYTHON", QGIS_PYTHON)
-    layout = {
-        "schema_version": "layout-template/1",
-        "sources": [{"id": "sample", "type": "manual", "sha256": "0" * 64}],
-        "pages": [
-            {
-                "id": "page",
-                "size_mm": [100, 100],
-                "origin": "top_left",
-                "source_box": {"source_id": "sample", "page": 1, "space": "mm", "rotation_deg": 0},
-                "items": [
-                    {
-                        "id": "chip",
-                        "type": "swatch",
-                        "box_mm": [10, 10, 5, 5],
-                        "rotation_deg": 0,
-                        "anchor": "top_left",
-                        "z_order": 0,
-                        "fill": PAINT,
-                        "provenance": SOURCE,
-                    }
-                ],
-            }
-        ],
-        "assets": [],
-        "styles": [
+    pdf = Canvas(str(tmp_path / "legend.pdf"), pagesize=(100, 100), invariant=True)
+    pdf.setFillColorRGB(1, 0, 0, alpha=0.5)
+    pdf.rect(20, 20, 10, 10, fill=1, stroke=0)
+    pdf.save()
+
+    def renderer_styles(chip):
+        return [
             style(
                 "categories",
                 {
@@ -84,7 +67,7 @@ def test_renderer_qml(commands, tmp_path, monkeypatch):
                     "field": "level",
                     "classes": [
                         interval("High", 5, 10, False, symbol_layers=symbol("fill", BLUE)),
-                        interval("Low", 0, 5, True, swatch_id="chip"),
+                        interval("Low", 0, 5, True, swatch_id=chip),
                     ],
                 },
             ),
@@ -96,13 +79,27 @@ def test_renderer_qml(commands, tmp_path, monkeypatch):
                     "opacity": 0.5,
                     "no_data": {"behavior": "transparent", "value": 4},
                     "classes": [
-                        interval("Low", 0, 5, True, symbol_layers=symbol("raster", PAINT)),
-                        interval("High", 5, 10, False, symbol_layers=symbol("raster", BLUE)),
+                        interval("Low", 0, 5.000000000000001, True, swatch_id=chip),
+                        interval(
+                            "High",
+                            5.000000000000001,
+                            10,
+                            False,
+                            symbol_layers=symbol("raster", BLUE),
+                        ),
                     ],
                 },
             ),
             style("unknown", {"type": "unsupported"}),
             style("incomplete", {"type": "graduated", "field": None}),
+            style(
+                "missing-swatch",
+                {
+                    "type": "unique_value",
+                    "field": "kind",
+                    "classes": [{"label": "Missing", "value": "a", "swatch_id": "absent"}],
+                },
+            ),
             style(
                 "unsupported-symbol",
                 {
@@ -121,26 +118,41 @@ def test_renderer_qml(commands, tmp_path, monkeypatch):
                     ],
                 },
             ),
-        ],
-        "diagnostics": [],
-    }
-    source = tmp_path / "layout.json"
-    source.write_text(json.dumps(layout), encoding="utf-8")
+        ]
 
     async def verify():
         async with connect(commands, "mcp-gis", tmp_path) as gis:
-            return await call(
+            direct = await call(
+                gis, "gis_convert_template", {"pdf_path": "legend.pdf", "output_name": "pdf"}
+            )
+            assert direct["style_count"] == direct["unsupported_style_count"] == 0
+            inspected = await call(gis, "gis_inspect_template", {"pdf_path": "legend.pdf"})
+            layout = inspected["layout"]
+            (chip,) = [item for item in layout["pages"][0]["items"] if item["type"] == "swatch"]
+            assert chip["fill"]["alpha"] == pytest.approx(0.5, abs=1 / 255)
+            layout["sources"].append({"id": "sample", "type": "manual", "sha256": "0" * 64})
+            layout["styles"] = renderer_styles(chip["id"])
+            source = tmp_path / "layout.json"
+            source.write_text(json.dumps(layout), encoding="utf-8")
+            result = await call(
                 gis, "gis_convert_template", {"layout_path": source.name, "output_name": "sample"}
             )
+            return result, [row["id"] for row in layout["styles"]]
 
-    result = asyncio.run(verify())
+    result, style_ids = asyncio.run(verify())
     assert result["style_count"] == 3
-    assert result["unsupported_style_count"] == 4
+    assert result["unsupported_style_count"] == 5
     manifest_path = tmp_path / result["manifest_path"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     styles = {entry["id"]: entry for entry in manifest["styles"]}
-    assert list(styles) == [row["id"] for row in layout["styles"]]
-    for name in ("unknown", "incomplete", "unsupported-symbol", "reversed-raster"):
+    assert list(styles) == style_ids
+    for name in (
+        "unknown",
+        "incomplete",
+        "missing-swatch",
+        "unsupported-symbol",
+        "reversed-raster",
+    ):
         assert styles[name]["status"] == "unsupported"
         assert "path" not in styles[name]
         assert any(
