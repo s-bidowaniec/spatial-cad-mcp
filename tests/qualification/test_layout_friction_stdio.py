@@ -15,6 +15,7 @@ from pypdf.generic import (
     NameObject,
     NumberObject,
 )
+from reportlab.lib.pagesizes import A0, landscape
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
@@ -283,23 +284,33 @@ def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("fill", [False, True], ids=["frame", "swatch"])
-def test_nested_matching_clip_preserves_stroke(commands, tmp_path, monkeypatch, fill):
+@pytest.mark.parametrize("large_sheet", [False, True], ids=["small-sheet", "a0"])
+def test_nested_matching_clip_preserves_stroke(commands, tmp_path, monkeypatch, fill, large_sheet):
     monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
-    pdf = Canvas(str(tmp_path / "matching.pdf"), pagesize=(180, 160), invariant=True)
-    pdf.beginForm("rectangle", 0, 0, 60, 60)
-    pdf.translate(5.3, 10.2)
+    page_size = landscape(A0) if large_sheet else (180, 160)
+    form_width = 11000 if large_sheet else 100
+    page_scale = 0.24 if large_sheet else 1
+    pdf = Canvas(str(tmp_path / "matching.pdf"), pagesize=page_size, invariant=True)
+    pdf.beginForm("rectangle", 0, 0, form_width, 60)
+    # Large form coordinates amplify rounding before the page transform is applied.
+    pdf.translate(10000.3 if large_sheet else 5.3, 10.2)
     pdf.scale(1.13, 1.13)
+    pdf.saveState()
     path = pdf.beginPath()
     path.rect(0, 0, 20, 12)
     pdf.clipPath(path, stroke=0, fill=0)
     pdf.rect(0, 0, 20, 12, stroke=1, fill=fill)
+    pdf.restoreState()
+    if not fill:
+        pdf.line(10, 0, 10, 12)
     pdf.endForm()
-    pdf.beginForm("legend", 0, 0, 100, 100)
+    pdf.beginForm("legend", 0, 0, form_width, 100)
     pdf.translate(8.7, 9.1)
     pdf.scale(0.9, 0.9)
     pdf.doForm("rectangle")
     pdf.endForm()
     pdf.translate(30.4, 40.2)
+    pdf.scale(page_scale, page_scale)
     pdf.doForm("legend")
     pdf.save()
 
@@ -307,15 +318,21 @@ def test_nested_matching_clip_preserves_stroke(commands, tmp_path, monkeypatch, 
         async with connect(commands, "mcp-gis", tmp_path) as gis:
             result = await call(gis, INSPECT, {"pdf_path": "matching.pdf"})
             layout = result["layout"]
-            (rectangle,) = [item for item in layout["pages"][0]["items"] if item["type"] != "cell"]
-            assert rectangle["stroke"]["width_mm"] == pytest.approx(1.13 * 0.9 * MM)
-            assert ("fill" in rectangle) is fill
+            page = layout["pages"][0]
+            assert page["size_mm"] == pytest.approx([dimension * MM for dimension in page_size])
             assert not {
                 "unsupported_clip",
                 "unsupported_clip_stroke",
                 "rectangular_clip_applied",
                 "crop_clipped_object",
             }.intersection(row["code"] for row in layout["diagnostics"])
+            items = page["items"]
+            if not fill:
+                assert sum(item["type"] == "cell" for item in items) == 2
+            (rectangle,) = [item for item in items if item["type"] not in {"line", "cell"}]
+            assert rectangle["type"] == ("swatch" if fill else "frame")
+            assert rectangle["stroke"]["width_mm"] == pytest.approx(1.13 * 0.9 * page_scale * MM)
+            assert ("fill" in rectangle) is fill
 
     asyncio.run(verify())
 
