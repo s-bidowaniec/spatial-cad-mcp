@@ -3,6 +3,8 @@
 import json
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import NameObject, NumberObject
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
@@ -47,6 +49,27 @@ def test_fractional_page_sizes_share_exact_pixel_grid(tmp_path):
     assert pixel["page"]["ink_pixels"] > 1000
     assert pixel["page"]["changed_pixels"] == 0
     assert pixel["size_px"] == [3507, 2479]
+
+
+def test_exact_grid_respects_rotated_crop_and_user_unit(tmp_path):
+    plain = Canvas(str(tmp_path / "reference.pdf"), pagesize=(200, 160), invariant=True)
+    plain.line(30, 140, 30, 60)
+    plain.save()
+
+    source = tmp_path / "rotated.pdf"
+    rotated = Canvas(str(source), pagesize=(140, 160), invariant=True)
+    rotated.setLineWidth(0.5)
+    rotated.setCropBox((20, 30, 100, 130))
+    rotated.line(30, 45, 70, 45)
+    rotated.save()
+    writer = PdfWriter(clone_from=source)
+    writer.pages[0].rotate(90)[NameObject("/UserUnit")] = NumberObject(2)
+    writer.write(tmp_path / "candidate.pdf")
+
+    report = compare(tmp_path)
+    assert report["page"]["size_delta_mm"] == pytest.approx([0, 0])
+    assert report["pixel"]["page"]["ink_pixels"] > 0
+    assert report["pixel"]["page"]["changed_pixels"] == 0
 
 
 def test_missing_frame_edge_is_reported_with_same_bounds(tmp_path):

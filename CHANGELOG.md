@@ -34,6 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `gis_diff_template` uses exact-scale PDF rasterization, detects missing straight
+  edges through densified geometry comparison, and matches nearby rules and rotated
+  text fragments more reliably.
 - Rust MCP servers return the documented exit code 2 for missing or invalid workspace configuration.
 
 ### Changed

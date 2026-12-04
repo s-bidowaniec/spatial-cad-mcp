@@ -1,6 +1,6 @@
 """Extract printed PDF primitives and report ambiguities with source locators."""
 
-from contextlib import closing
+from contextlib import closing, suppress
 from ctypes import byref, c_float, c_int, c_uint, create_string_buffer
 from hashlib import sha256
 from math import hypot, isfinite
@@ -84,7 +84,7 @@ def ink_fraction(page: pdfium.PdfPage) -> float:
 class PageInspection:
     """Collect records for one PDF page in paint order."""
 
-    def __init__(self, number: int, space: PageSpace) -> None:
+    def __init__(self, number: int, space: PageSpace, *, include_text_quads: bool = False) -> None:
         self.number = number
         self.id = f"page-{number}"
         self.space = space
@@ -93,6 +93,7 @@ class PageInspection:
         self.assets: list[Record] = []
         self.diagnostics: list[Diagnostic] = []
         self.edges: list[Segment] = []
+        self.include_text_quads = include_text_quads
 
     def provenance(self, index: int | None, status: str = "observed") -> Provenance:
         locator: Locator = {"page": self.number}
@@ -225,6 +226,11 @@ class PageInspection:
             anchor="baseline_start",
             rotation_deg=self.space.rotation_of(matrix),
         )
+        if self.include_text_quads:
+            with suppress(pdfium.PdfiumError):
+                item["_text_quad_mm"] = [
+                    self.space.point(*point) for point in obj.get_quad_points()
+                ]
         for key, modes in (
             ("fill", (0, 2, 4, 6)),
             ("stroke", (1, 2, 5, 6)),
@@ -334,11 +340,12 @@ def inspect_page(
     window: range,
     *,
     measure_ink: bool = True,
+    include_text_quads: bool = False,
 ) -> Record:
     space = PageSpace(page.get_bbox(), page.get_rotation(), float(metadata.user_unit))
     if not isfinite(space.user_unit) or space.user_unit <= 0 or min(page.get_size()) <= 0:
         raise ValueError("Invalid page size or UserUnit.")
-    inspection = PageInspection(number, space)
+    inspection = PageInspection(number, space, include_text_quads=include_text_quads)
     if raw.FPDFPage_CountObjects(page) > MAX_OBJECTS:
         raise LimitExceeded
     with closing(page.get_textpage()) as text:

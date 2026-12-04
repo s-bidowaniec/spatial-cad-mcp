@@ -2,9 +2,10 @@
 
 from collections import defaultdict, deque
 from heapq import nsmallest
-from math import cos, dist, radians, sin
+from itertools import pairwise
+from math import atan2, cos, degrees, dist, isclose, radians, sin
 
-from shapely import MultiLineString, Point, STRtree, box
+from shapely import MultiLineString, Point, STRtree, box, hausdorff_distance
 
 from .geometry import straight_edges
 
@@ -39,16 +40,45 @@ def corners(item):
     return x, y, x + w, y + h
 
 
+def bounds_distance(reference, candidate):
+    return max(abs(a - b) for a, b in zip(corners(reference), corners(candidate), strict=True))
+
+
+def angle_distance(reference, candidate, period=360):
+    return abs((candidate - reference + period / 2) % period - period / 2)
+
+
+def orientation(item):
+    if item["type"] == "line":
+        (((x1, y1), (x2, y2)),) = straight_edges(item["path"])
+        return degrees(atan2(y2 - y1, x2 - x1))
+    return item["rotation_deg"]
+
+
+def pairing_score(reference, candidate, distance):
+    if reference["type"] == "label":
+        return distance
+    bounds = bounds_distance(reference, candidate)
+    if reference["type"] != candidate["type"]:
+        return bounds
+    period = 180 if reference["type"] == "line" else 360
+    angle = angle_distance(orientation(reference), orientation(candidate), period)
+    return bounds + MATCH_MM * angle / (period / 2)
+
+
 def projected_bounds(record, direction):
-    x1, y1, x2, y2 = corners(record)
-    positions = [x * direction[0] + y * direction[1] for x in (x1, x2) for y in (y1, y2)]
+    points = record.get("_text_quad_mm")
+    if points is None:
+        x1, y1, x2, y2 = corners(record)
+        points = ((x1, y1), (x1, y2), (x2, y1), (x2, y2))
+    positions = [x * direction[0] + y * direction[1] for x, y in points]
     return min(positions), max(positions)
 
 
 def text_runs(items):
     """Join adjacent PDF text fragments on a common baseline, including QGIS glyph runs."""
     runs = []
-    for item in items:
+    for prior, item in pairwise([None, *items]):
         text = item.get("text")
         if not text or not runs or not runs[-1].get("text"):
             runs.append(item)
@@ -63,15 +93,15 @@ def text_runs(items):
         em_mm = a.get("size_pt", 0) * 25.4 / 72
         same_style = (
             a.get("font") == b.get("font")
-            and a.get("size_pt") == b.get("size_pt")
+            and isclose(a.get("size_pt", 0), b.get("size_pt", 0), rel_tol=1e-6)
             and previous.get("fill") == item.get("fill")
-            and abs(previous["rotation_deg"] - item["rotation_deg"]) < 0.01
+            and angle_distance(previous["rotation_deg"], item["rotation_deg"]) < 0.01
         )
         if not same_style or abs(across) > 0.08 or not em_mm:
             runs.append(item)
             continue
 
-        start, end = projected_bounds(previous, direction)
+        start, end = projected_bounds(prior, direction)
         next_start, _ = projected_bounds(item, direction)
         gap = next_start - end
         if next_start < start or not -0.5 * em_mm <= gap <= 0.48 * em_mm:
@@ -98,13 +128,13 @@ def clip_flags(item, clipped):
 
 
 def changes(reference, candidate, ref_clipped, cand_clipped):
-    bounds = max(abs(a - b) for a, b in zip(corners(reference), corners(candidate), strict=True))
+    bounds = bounds_distance(reference, candidate)
     delta = {"bounds_delta_mm": bounds} if bounds > GEOMETRY_TOLERANCE_MM else {}
     if family(reference) in {"cell", "rule"}:
         left = straight_edges(reference.get("path", ()))
         right = straight_edges(candidate.get("path", ()))
         if left and right:
-            error = MultiLineString(left).hausdorff_distance(MultiLineString(right))
+            error = hausdorff_distance(MultiLineString(left), MultiLineString(right), densify=0.05)
         else:
             error = bounds
             if bool(left) != bool(right):
@@ -139,7 +169,7 @@ def changes(reference, candidate, ref_clipped, cand_clipped):
     ):
         delta["stroke_changed"] = True
         delta["stroke_width_delta_mm"] = width_b - width_a
-    rotation_error = abs((candidate["rotation_deg"] - reference["rotation_deg"] + 180) % 360 - 180)
+    rotation_error = angle_distance(reference["rotation_deg"], candidate["rotation_deg"])
     if rotation_error > 0.01:
         delta["rotation_delta_deg"] = rotation_error
     return delta
@@ -193,16 +223,17 @@ def compare_vectors(
         ranked = nsmallest(
             8,
             (
-                (dist((x, y), anchor(candidate[j])), literal(item) != literal(candidate[j]), int(j))
+                (
+                    pairing_score(item, candidate[j], distance),
+                    literal(item) != literal(candidate[j]),
+                    int(j),
+                )
                 for j in neighbors
                 if j not in used_cand and family(item) == family(candidate[j])
+                if (distance := dist((x, y), anchor(candidate[j]))) <= MATCH_MM
             ),
         )
-        pairs.extend(
-            (distance, text_edit, index, j)
-            for distance, text_edit, j in ranked
-            if distance <= MATCH_MM
-        )
+        pairs.extend((score, text_edit, index, j) for score, text_edit, j in ranked)
     changed = []
     for _, _, i, j in sorted(pairs):
         if i in used_ref or j in used_cand:

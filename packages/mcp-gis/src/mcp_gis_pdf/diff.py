@@ -5,7 +5,7 @@ import math
 import resource
 import subprocess
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -14,6 +14,7 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageChops, ImageOps
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+from pypdfium2 import raw
 
 from .convert import MAX_SOURCE_BYTES, ConversionError, read_limited
 from .geometry import MM_PER_PT
@@ -43,15 +44,16 @@ def open_page(stack: ExitStack, path: Path, number: int) -> tuple:
 
 def raster(page, metadata, dpi: int, size_px: tuple[int, int]) -> Image.Image:
     scale = dpi / 72 * float(metadata.user_unit)
-    width, height = (math.ceil(value * scale) for value in page.get_size())
-    crop = (0, (height - size_px[1] - 0.5) / scale, (width - size_px[0] - 0.5) / scale, 0)
-    bitmap = page.render(
-        scale=scale, crop=crop, draw_annots=False, may_draw_forms=False, limit_image_cache=True
-    )
-    try:
+    width, height = size_px
+    # PDFium composes this scale with its display matrix for the CropBox and page rotation.
+    matrix = raw.FS_MATRIX(scale, 0, 0, scale, 0, 0)
+    clip = raw.FS_RECTF(0, 0, width, height)
+    with closing(pdfium.PdfBitmap.new_native(width, height, raw.FPDFBitmap_BGRx)) as bitmap:
+        bitmap.fill_rect((255, 255, 255, 255), 0, 0, width, height)
+        raw.FPDF_RenderPageBitmapWithMatrix(
+            bitmap, page, matrix, clip, raw.FPDF_RENDER_LIMITEDIMAGECACHE
+        )
         return bitmap.to_pil().convert("RGB")
-    finally:
-        bitmap.close()
 
 
 def pixel_box(box, dpi: int, size: tuple[int, int]) -> tuple[int, int, int, int]:
@@ -118,6 +120,7 @@ def inventory(page, metadata, number, digest) -> tuple[dict, list[dict]]:
         number,
         range(MAX_OBJECTS + MAX_CELLS),
         measure_ink=False,
+        include_text_quads=True,
     )["layout"]
     (result,) = layout["pages"]
     return result, layout["diagnostics"]
@@ -141,9 +144,14 @@ def diff(request_path: Path) -> dict:
         cand = open_page(stack, candidate_path, job["candidate_page"])
         common = [min(a, b) for a, b in zip(ref[2], cand[2], strict=True)]
         size_px = tuple(
-            min(
-                math.ceil(ref[0].get_size()[axis] * (dpi / 72 * float(ref[1].user_unit))),
-                math.ceil(cand[0].get_size()[axis] * (dpi / 72 * float(cand[1].user_unit))),
+            max(
+                1,
+                math.floor(
+                    min(
+                        page.get_size()[axis] * float(metadata.user_unit) * dpi / 72
+                        for page, metadata, _, _ in (ref, cand)
+                    )
+                ),
             )
             for axis in (0, 1)
         )

@@ -141,8 +141,9 @@ Both page numbers are one-based and default to 1.
 
 The report gives each PDF's CropBox, MediaBox, effective box, rotation,
 UserUnit and displayed size. Size deltas are candidate minus reference.
-Raster statistics use the common physical extent from the top left at 36–300
-DPI, with no fitting, translation or registration. A pixel changes when any
+Raster statistics use the common physical extent from the top left at the exact
+requested scale of 36–300 DPI. Canvas dimensions round down to whole pixels with
+at least one pixel per axis. A pixel changes when any
 RGB channel differs by more than `pixel_threshold` (0–254, default 32).
 Ink pixels have a channel below 235 in either image. An empty denominator
 produces a null fraction. Rectangular regions use top-left millimetres and
@@ -153,8 +154,9 @@ map interiors only when both maps have equivalent layer bindings, extent, CRS
 and scale.
 
 The vector summary gives comparable, excluded, matched, changed and unmatched
-record counts. Pairing uses record type and proximity within 3 mm, with adjacent
-text fragments grouped on their baseline. Changed records include measured edge,
+record counts. Pairing uses record type and proximity within 3 mm, with bounds
+and orientation used to rank nearby non-text records. Adjacent text fragments
+are grouped along their baseline, including rotated text. Changed records include measured edge,
 baseline and bounds deltas in millimetres, text edits and clipping changes where
 observed, and paint changes. Changes and unmatched records in the report identify
 their applicable regions. Review PDF inspection diagnostics for clipping, forms,
