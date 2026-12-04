@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from ctypes import byref, c_float
 from dataclasses import dataclass
-from math import atan2, degrees
+from math import atan2, degrees, isclose
 from typing import TypedDict
 
 import pypdfium2 as pdfium
@@ -63,6 +63,13 @@ def extent(box: Box) -> Box:
 def intersection(a: Box, b: Box) -> Box | None:
     result = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
     return result if result[0] <= result[2] and result[1] <= result[3] else None
+
+
+def same_clip_bounds(a: Box, b: Box | None) -> bool:
+    # PDFium stores clip vertices at float32 precision before nested transforms are composed.
+    return b is not None and all(
+        isclose(x, y, rel_tol=0, abs_tol=1e-5) for x, y in zip(a, b, strict=True)
+    )
 
 
 def rectangle_commands(box: Box) -> list[Command]:

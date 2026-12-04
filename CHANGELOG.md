@@ -42,6 +42,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   characters with a recorded diagnostic.
 - PDF layout inspection extracts filled swatches inside nested, rectangularly
   clipped forms, with inherited optional-content names and object locators.
+- PDF layout inspection tolerates rounding at rectangular clip boundaries,
+  reports unsupported text-only clips, and preserves valid PDF font weights.
 - Standalone QPT comparison names XML syntax failures with the parser location.
 - `gis_adjust_element` accepts a batch of edits under one parent digest and
   publishes a reversible patch with the exact parent snapshot.

@@ -24,6 +24,7 @@ from .geometry import (
     is_rectangle,
     path_commands,
     rectangle_commands,
+    same_clip_bounds,
     straight_edges,
 )
 from .vector_diff import text_runs
@@ -64,24 +65,26 @@ class LimitExceeded(Exception):
 
 def font_traits(font, name: str) -> Record:
     weight = raw.FPDFFont_GetWeight(font)
-    # Standard Type 1 and some embedded fonts have no usable descriptor weight.
     style = re.split(r"[-,]", name.partition("+")[2] or name, maxsplit=1)[-1].casefold()
-    for words, value in (
-        (("black", "heavy"), 900),
-        (("extrabold", "ultrabold"), 800),
-        (("semibold", "demibold", "demi"), 600),
-        (("bold",), 700),
-        (("extralight", "ultralight"), 200),
-        (("light",), 300),
-        (("thin",), 100),
-        (("medium",), 500),
-    ):
-        if any(word in style for word in words):
-            weight = value
-            break
+    # Standard Type 1 and some embedded fonts have no usable descriptor weight.
+    if not 1 <= weight <= 1000:
+        weight = 400
+        for words, value in (
+            (("black", "heavy"), 900),
+            (("extrabold", "ultrabold"), 800),
+            (("semibold", "demibold", "demi"), 600),
+            (("bold",), 700),
+            (("extralight", "ultralight"), 200),
+            (("light",), 300),
+            (("thin",), 100),
+            (("medium",), 500),
+        ):
+            if any(word in style for word in words):
+                weight = value
+                break
     flags = raw.FPDFFont_GetFlags(font)
     return {
-        "weight": weight if 1 <= weight <= 1000 else 400,
+        "weight": weight,
         "italic": (flags > 0 and bool(flags & 64)) or "italic" in style or "oblique" in style,
     }
 
@@ -186,7 +189,9 @@ class PageInspection:
         if clipped is None:
             return False
         edges = straight_edges(commands)
-        if clipped != box and clipped != intersection(box, self.paper):
+        if not same_clip_bounds(clipped, box) and not same_clip_bounds(
+            clipped, intersection(box, self.paper)
+        ):
             if fill is None or not is_rectangle(edges) or min(extent(clipped)[2:]) <= 0:
                 self.unsupported(index, "unsupported_clip", "Partly clipped path was omitted.")
                 return False
@@ -207,7 +212,7 @@ class PageInspection:
             box_mm=extent(clipped),
             path=commands,
         )
-        if clipped != box:
+        if not same_clip_bounds(clipped, box):
             self.unsupported(
                 index, "crop_clipped_object", "Path commands extend beyond the page box."
             )
@@ -408,8 +413,8 @@ class PageInspection:
                     "provenance": self.provenance(index),
                 }
             ]
-        if obj.type != raw.FPDF_PAGEOBJ_PATH and clipped != box:
-            if clipped != intersection(box, self.paper):
+        if obj.type != raw.FPDF_PAGEOBJ_PATH and not same_clip_bounds(clipped, box):
+            if not same_clip_bounds(clipped, intersection(box, self.paper)):
                 self.unsupported(index, "unsupported_clip", "Partly clipped object was omitted.")
                 return
             self.unsupported(index, "crop_clipped_object", "Object is partly outside the page box.")

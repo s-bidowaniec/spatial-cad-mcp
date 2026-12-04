@@ -43,8 +43,11 @@ class UnsupportedClip(Exception):
 
 def rectangular_clip(obj, space: PageSpace, parent: pdfium.PdfMatrix, bounds: Box) -> Box | None:
     clip = raw.FPDFPageObj_GetClipPath(obj)
-    count = raw.FPDFClipPath_CountPaths(clip) if clip else 0
-    if count > 32:
+    if not clip:
+        return bounds
+    count = raw.FPDFClipPath_CountPaths(clip)
+    # PDFium returns -1 for no clip and zero for an active text-only clip.
+    if count == 0 or count > 32:
         raise UnsupportedClip
     for index in range(count):
         segments = raw.FPDFClipPath_CountPathSegments(clip, index)
