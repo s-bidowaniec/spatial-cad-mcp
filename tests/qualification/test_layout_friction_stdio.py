@@ -8,7 +8,13 @@ import xml.etree.ElementTree as ET
 import pytest
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DecodedStreamObject, NameObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+)
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
@@ -276,6 +282,142 @@ def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
     asyncio.run(verify())
 
 
+@pytest.mark.parametrize("fill", [False, True], ids=["frame", "swatch"])
+def test_nested_matching_clip_preserves_stroke(commands, tmp_path, monkeypatch, fill):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    pdf = Canvas(str(tmp_path / "matching.pdf"), pagesize=(180, 160), invariant=True)
+    pdf.beginForm("rectangle", 0, 0, 60, 60)
+    pdf.translate(5.3, 10.2)
+    pdf.scale(1.13, 1.13)
+    path = pdf.beginPath()
+    path.rect(0, 0, 20, 12)
+    pdf.clipPath(path, stroke=0, fill=0)
+    pdf.rect(0, 0, 20, 12, stroke=1, fill=fill)
+    pdf.endForm()
+    pdf.beginForm("legend", 0, 0, 100, 100)
+    pdf.translate(8.7, 9.1)
+    pdf.scale(0.9, 0.9)
+    pdf.doForm("rectangle")
+    pdf.endForm()
+    pdf.translate(30.4, 40.2)
+    pdf.doForm("legend")
+    pdf.save()
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            result = await call(gis, INSPECT, {"pdf_path": "matching.pdf"})
+            layout = result["layout"]
+            (rectangle,) = [item for item in layout["pages"][0]["items"] if item["type"] != "cell"]
+            assert rectangle["stroke"]["width_mm"] == pytest.approx(1.13 * 0.9 * MM)
+            assert ("fill" in rectangle) is fill
+            assert not {
+                "unsupported_clip",
+                "unsupported_clip_stroke",
+                "rectangular_clip_applied",
+                "crop_clipped_object",
+            }.intersection(row["code"] for row in layout["diagnostics"])
+
+    asyncio.run(verify())
+
+
+@pytest.mark.parametrize("clip_left, visible", [(10.16801, True), (11, False)])
+def test_nested_rectangular_clip_on_label(commands, tmp_path, monkeypatch, clip_left, visible):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    pdf = Canvas(str(tmp_path / "label.pdf"), pagesize=(180, 160), invariant=True)
+    pdf.beginForm("label", 0, 0, 60, 60)
+    # Helvetica's A starts at x=10.168 pt for this font size and text origin.
+    path = pdf.beginPath()
+    path.rect(clip_left, 20, 20, 30)
+    pdf.clipPath(path, stroke=0, fill=0)
+    pdf.drawString(10, 30, "A")
+    pdf.endForm()
+    pdf.beginForm("legend", 0, 0, 80, 80)
+    pdf.translate(5.3, 10.2)
+    pdf.scale(1.13, 1.13)
+    pdf.doForm("label")
+    pdf.endForm()
+    pdf.translate(30.4, 40.2)
+    pdf.doForm("legend")
+    pdf.save()
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            result = await call(gis, INSPECT, {"pdf_path": "label.pdf"})
+            layout = result["layout"]
+            assert [item["text"]["literal"] for item in layout["pages"][0]["items"]] == (
+                ["A"] if visible else []
+            )
+            unsupported = any(row["code"] == "unsupported_clip" for row in layout["diagnostics"])
+            assert unsupported is (not visible)
+
+    asyncio.run(verify())
+
+
+def test_text_clip_omits_clipped_path(commands, tmp_path, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    pdf = Canvas(str(tmp_path / "text-clip.pdf"), pagesize=(100, 100), invariant=True)
+    pdf.saveState()
+    text = pdf.beginText(10, 10)
+    text.setFont("Helvetica", 20)
+    text.setTextRenderMode(7)
+    text.textOut("A")
+    pdf.drawText(text)
+    pdf.setFillColorRGB(1, 0, 0)
+    pdf.rect(0, 0, 50, 50, stroke=0, fill=1)
+    pdf.restoreState()
+    pdf.rect(65, 65, 10, 10, stroke=0, fill=1)
+    pdf.save()
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            result = await call(gis, INSPECT, {"pdf_path": "text-clip.pdf"})
+            layout = result["layout"]
+            (swatch,) = [item for item in layout["pages"][0]["items"] if item["type"] == "swatch"]
+            assert swatch["box_mm"] == pytest.approx([65 * MM, 25 * MM, 10 * MM, 10 * MM])
+            assert any(row["code"] == "unsupported_clip" for row in layout["diagnostics"])
+
+    asyncio.run(verify())
+
+
+def test_descriptor_weight_with_style_word_in_family(commands, tmp_path, monkeypatch):
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    pdf = Canvas(str(tmp_path / "base.pdf"), pagesize=(100, 100), invariant=True)
+    pdf.drawString(10, 50, "A")
+    pdf.save()
+    writer = PdfWriter(clone_from=PdfReader(tmp_path / "base.pdf"))
+    font = writer.pages[0]["/Resources"]["/Font"]["/F1"]
+    name = NameObject("/Blackbird")
+    font[NameObject("/BaseFont")] = name
+    font[NameObject("/FontDescriptor")] = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/FontDescriptor"),
+                NameObject("/FontName"): name,
+                NameObject("/FontWeight"): NumberObject(450),
+                NameObject("/Flags"): NumberObject(32),
+                NameObject("/FontBBox"): ArrayObject([NumberObject(x) for x in (0, 0, 700, 800)]),
+                NameObject("/Ascent"): NumberObject(800),
+                NameObject("/Descent"): NumberObject(-200),
+                NameObject("/CapHeight"): NumberObject(700),
+                NameObject("/ItalicAngle"): NumberObject(0),
+                NameObject("/StemV"): NumberObject(80),
+            }
+        )
+    )
+    font[NameObject("/FirstChar")] = NumberObject(65)
+    font[NameObject("/LastChar")] = NumberObject(65)
+    font[NameObject("/Widths")] = ArrayObject([NumberObject(650)])
+    writer.write(tmp_path / "descriptor.pdf")
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            result = await call(gis, INSPECT, {"pdf_path": "descriptor.pdf"})
+            (label,) = result["layout"]["pages"][0]["items"]
+            assert label["text"]["weight"] == 450
+
+    asyncio.run(verify())
+
+
 def test_atomic_reversible_batch_edit(commands, tmp_path, layout_worker):
     pdf = Canvas(str(tmp_path / "two.pdf"), pagesize=(144, 144), invariant=True)
     pdf.drawString(20, 100, "One")
@@ -308,8 +450,20 @@ def test_atomic_reversible_batch_edit(commands, tmp_path, layout_worker):
                 "layout_element_out_of_bounds",
             )
             assert not (tmp_path / "outputs/batch").exists()
-            revised = await call(gis, ADJUST, args)
+            replies = await asyncio.gather(*(gis.call_tool(ADJUST, args) for _ in range(2)))
+            assert sorted(reply.isError for reply in replies) == [False, True]
+            successful = next(reply for reply in replies if not reply.isError)
+            failed = next(reply for reply in replies if reply.isError)
+            assert result_envelope(failed, success=False)["error"]["code"] == "output_exists"
+            revised = result_envelope(successful, success=True)["data"]
             patch_path = tmp_path / revised["patch_path"]
+            assert {path.name for path in patch_path.parent.iterdir()} == {
+                "layout.qpt",
+                "patch.json",
+                "parent.qpt",
+            }
+            published = await call(gis, LIST, {"qpt_path": revised["qpt_path"]})
+            assert published["qpt_sha256"] == revised["qpt_sha256"]
             patch = json.loads(patch_path.read_text())
             assert (patch_path.parent / patch["parent_qpt"]).read_bytes() == (
                 tmp_path / base["qpt_path"]
