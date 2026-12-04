@@ -21,6 +21,8 @@ New issues get type, priority and area. `status:ready` is set only after the [De
   checks. Fill in `Implementing model:`, `Reviewing model:` and `Reviewed head SHA:` under
   `## Review record` in the description. Replace `pending` with the reviewing model once
   the review is complete. After a push, review the new head and update the record.
+  Editing the description queues a fresh evaluation under the same review check and lets
+  the active run for the PR finish.
 - With `review_policy = "owner-approval"`, get a maintainer's approval on the current head
   or a maintainer PR comment `review-attested: <head SHA>`. On GitHub an approval starts a
   new run. On Forgejo, or after an attestation comment, rerun `review / gate`.

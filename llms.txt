@@ -17,6 +17,8 @@ Start with AGENTS.md.
 - [docs/coding-style.md](docs/coding-style.md): code rules
 - [docs/NAMESPACES.md](docs/NAMESPACES.md): prefix registry
 - [docs/index.md](docs/index.md): task-to-document map
+- [docs/layout-template.md](docs/layout-template.md): CAD layout template
+- [docs/qualification.md](docs/qualification.md): stdio qualification and legacy parity
 
 ## Process
 
@@ -26,6 +28,8 @@ Start with AGENTS.md.
 - [docs/github-governance.md](docs/github-governance.md): labels, triage, merging
 - [docs/glossary.md](docs/glossary.md): terms
 - [docs/adr/README.md](docs/adr/README.md): decision records
+- [docs/adr/0000-template.md](docs/adr/0000-template.md): ADR template
+- [docs/adr/0001-standard-adoption-exceptions.md](docs/adr/0001-standard-adoption-exceptions.md): standard adoption decisions
 - [planning/README.md](planning/README.md): acceptance criteria and traceability
 
 ## Schemas
