@@ -3,12 +3,14 @@
 import base64
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 try:
     from qgis.core import (
+        Qgis,
         QgsApplication,
         QgsFillSymbol,
         QgsLayoutItem,
@@ -23,14 +25,17 @@ try:
         QgsLayoutObject,
         QgsLayoutPoint,
         QgsLayoutSize,
-        QgsLayoutUtils,
         QgsLineSymbol,
         QgsPrintLayout,
         QgsProject,
         QgsProperty,
         QgsReadWriteContext,
         QgsRectangle,
+        QgsRenderContext,
+        QgsTextDocument,
+        QgsTextDocumentMetrics,
         QgsTextFormat,
+        QgsTextRenderer,
     )
     from qgis.PyQt.QtCore import QPointF, Qt
     from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase, QPainterPath, QPolygonF
@@ -125,6 +130,20 @@ class LayoutBuilder:
         size_pt = source.get("size_pt") or max(1, self.default_font.pointSizeF())
         font = QFont(family)
         font.setPointSizeF(size_pt)
+        if "weight" in source:
+            weights = {
+                100: QFont.Thin,
+                200: QFont.ExtraLight,
+                300: QFont.Light,
+                400: QFont.Normal,
+                500: QFont.Medium,
+                600: QFont.DemiBold,
+                700: QFont.Bold,
+                800: QFont.ExtraBold,
+                900: QFont.Black,
+            }
+            font.setWeight(weights[min(weights, key=lambda value: abs(value - source["weight"]))])
+        font.setItalic(source.get("italic", False))
         fmt = QgsTextFormat()
         fmt.setFont(font)
         fmt.setSize(size_pt)
@@ -136,6 +155,15 @@ class LayoutBuilder:
             literal = "{" + source["field_ref"] + "}"
             self.diagnostic(
                 item, "field_unbound", "The field reference was written as an editable placeholder."
+            )
+        literal, replaced = re.subn(
+            r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "\ufffd", literal
+        )
+        if replaced:
+            self.diagnostic(
+                item,
+                "label_xml_character_replaced",
+                f"Replaced {replaced} XML 1.0-forbidden label characters with U+FFFD.",
             )
         if "[%" in literal:
             # Layout labels evaluate QGIS expressions even in plain-text mode.
@@ -154,7 +182,15 @@ class LayoutBuilder:
         rotation = item["rotation_deg"]
         if "baseline_mm" in source:
             x, y = source["baseline_mm"]
-            ascent_mm = QgsLayoutUtils.fontAscentMM(font)
+            # Match QgsLayoutItemLabel's top-aligned rectangle renderer.
+            context = QgsRenderContext()
+            context.setScaleFactor(self.layout.renderContext().dpi() / 25.4)
+            context.setFlag(Qgis.RenderContextFlag.ApplyScalingWorkaroundForTextRendering)
+            document = QgsTextDocument.fromPlainText(literal.split("\n"))
+            scale = QgsTextRenderer.calculateScaleFactorForFormat(context, fmt)
+            metrics = QgsTextDocumentMetrics.calculateMetrics(document, fmt, context, scale)
+            ascent_mm = metrics.baselineOffset(0, Qgis.TextLayoutMode.Rectangle)
+            ascent_mm /= context.scaleFactor()
             angle = math.radians(rotation)
             x += math.sin(angle) * ascent_mm
             y -= math.cos(angle) * ascent_mm

@@ -71,8 +71,8 @@ def test_control_glyph_and_qpt_syntax(commands, tmp_path, layout_worker):
                 await gis.call_tool(DIFF, {**args, "qpt_path": "bad.qpt"}), success=False
             )["error"]
             assert error["code"] == "qpt_xml_syntax"
-            assert "invalid token" in error["hint"]
-            assert "line" in error["hint"] and "column" in error["hint"]
+            assert "invalid token" in error["hints"][0]
+            assert "line" in error["hints"][0] and "column" in error["hints"][0]
 
     asyncio.run(verify())
 
@@ -83,7 +83,11 @@ def test_complete_conversion_preserves_late_assets(commands, tmp_path, layout_wo
     pdf = Canvas(str(tmp_path / "many.pdf"), pagesize=(250, 250), invariant=True)
     for index in range(200):
         pdf.rect(5 + (index % 20) * 10, 5 + (index // 20) * 10, 5, 5, stroke=0, fill=1)
-    pdf.drawImage(str(image), 10, 130, 12, 12)
+    pdf.beginForm("picture", 0, 0, 12, 12)
+    pdf.drawImage(str(image), 0, 0, 12, 12)
+    pdf.endForm()
+    pdf.translate(10, 130)
+    pdf.doForm("picture")
     pdf.save()
 
     async def verify():
@@ -100,6 +104,25 @@ def test_complete_conversion_preserves_late_assets(commands, tmp_path, layout_wo
             manifest = json.loads((tmp_path / result["manifest_path"]).read_text())
             assert [row["id"] for row in manifest["assets"]] == [asset["id"]]
             assert sum(row["code"] == "inferred_swatch" for row in manifest["diagnostics"]) == 200
+            listing = await call(gis, LIST, {"qpt_path": result["qpt_path"], "limit": 1})
+            revised = await call(
+                gis,
+                ADJUST,
+                {
+                    "qpt_path": result["qpt_path"],
+                    "expected_sha256": listing["qpt_sha256"],
+                    "edits": [
+                        {"element_id": item["id"], "box_mm": [x + 1, y, width, height]}
+                        for item in first["layout"]["pages"][0]["items"]
+                        for x, y, width, height in [item["box_mm"]]
+                    ],
+                    "output_name": "bulk-move",
+                },
+            )
+            assert revised["edit_count"] == 200
+            assert "items" not in revised
+            patch = json.loads((tmp_path / revised["patch_path"]).read_text())
+            assert len(patch["reverse_edits"]) == 200
             await call(gis, CONVERT, {**args, "page": 2, "output_name": "bad"}, "invalid_input")
             await call(
                 gis,
@@ -117,7 +140,7 @@ def test_complete_conversion_preserves_late_assets(commands, tmp_path, layout_wo
 def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_path, layout_worker):
     pdf = Canvas(str(tmp_path / "glyphs.pdf"), pagesize=(185, 144), invariant=True)
     for literal, font, baseline in (
-        ("Bold run", "Helvetica-Bold", 100),
+        ("Bold  run", "Helvetica-Bold", 100),
         ("Plain run", "Helvetica", 80),
         ("Italic run", "Helvetica-Oblique", 60),
     ):
@@ -133,7 +156,7 @@ def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_pat
             args = {"pdf_path": "glyphs.pdf"}
             inspected = await call(gis, INSPECT, args)
             labels = [row["text"] for row in inspected["layout"]["pages"][0]["items"]]
-            assert [row["literal"] for row in labels] == ["Bold run", "Plain run", "Italic run"]
+            assert [row["literal"] for row in labels] == ["Bold  run", "Plain run", "Italic run"]
             assert labels[0]["weight"] >= 700
             assert labels[2]["italic"] is True
             assert [row["baseline_mm"][1] for row in labels] == pytest.approx(
@@ -149,7 +172,12 @@ def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_pat
                 },
             )
             root = ET.parse(tmp_path / result["qpt_path"])
-            fonts = [row.find(".//text-style") for row in root.findall("./LayoutItem")]
+            formats = {
+                row.get("labelText"): row.find(".//text-style")
+                for row in root.findall("./LayoutItem")
+            }
+            assert set(formats) == {"Bold  run", "Plain run", "Italic run"}
+            fonts = [formats[text] for text in ("Bold  run", "Plain run", "Italic run")]
             assert [row.get("fontWeight") for row in fonts] == ["75", "50", "50"]
             assert [row.get("fontItalic") for row in fonts] == ["0", "0", "1"]
             compared = await call(
@@ -164,13 +192,18 @@ def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_pat
             )
             assert compared["vector"]["matched"] == 3
             diff = json.loads((tmp_path / "outputs/baseline-diff/diff.json").read_text())
-            assert all(abs(row["baseline_offset_mm"][1]) < 0.3 for row in diff["vector"]["pairs"])
+            for row in diff["vector"]["changes"]:
+                assert row.get("baseline_delta_mm", 0) < 0.15
+                assert not row.get("text_changed")
 
     asyncio.run(verify())
 
 
 def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
     monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    render = qgis_available()
+    if render:
+        monkeypatch.setenv("MCP_CAD_QGIS_PYTHON", QGIS_PYTHON)
     pdf = Canvas(str(tmp_path / "swatches.pdf"), pagesize=(180, 160), invariant=True)
     pdf.beginForm("swatch", 0, 0, 50, 50)
     pdf.setFillColorRGB(1, 0, 0)
@@ -186,7 +219,7 @@ def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
     path = pdf.beginPath()
     path.rect(10, 2, 28, 16)
     pdf.clipPath(path, stroke=0, fill=0)
-    pdf.addLiteral("/SyntheticLegend BMC")
+    pdf.addLiteral("/OC << /Type /OCG /Name (SyntheticLegend) >> BDC")
     pdf.doForm("legend")
     pdf.addLiteral("EMC")
     pdf.save()
@@ -204,11 +237,41 @@ def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
                 assert item["box_mm"] == pytest.approx([coord * MM for coord in box])
                 assert item["fill"]["components"] == color
                 assert item["layer_roles"] == ["SyntheticLegend"]
+                assert item["evidence"][0]["value"] == ["SyntheticLegend"]
                 assert item["provenance"]["locator"]["object_path"] == locator
                 assert any(
                     row["target_id"] == item["id"] and row["code"] == "rectangular_clip_applied"
                     for row in layout["diagnostics"]
                 )
+
+            if render:
+                converted = await call(
+                    gis, CONVERT, {"pdf_path": "swatches.pdf", "output_name": "swatches"}
+                )
+                diff = await call(
+                    gis,
+                    DIFF,
+                    {
+                        "reference_pdf_path": "swatches.pdf",
+                        "qpt_path": converted["qpt_path"],
+                        "output_name": "swatch-diff",
+                        "regions": [
+                            {"id": "red", "box_mm": [43 * MM, 108 * MM, 7 * MM, 5 * MM]},
+                            {"id": "blue", "box_mm": [58 * MM, 108 * MM, 7 * MM, 5 * MM]},
+                        ],
+                    },
+                )
+                assert diff["vector"]["matched"] == 2
+                for region in diff["pixel"]["regions"]:
+                    assert region["ink_pixels"] == region["compared_pixels"] > 0
+                    assert region["changed_pixels"] == 0
+                details = json.loads((tmp_path / "outputs/swatch-diff/diff.json").read_text())
+                clipped = {
+                    row["target_id"]
+                    for row in details["vector"]["reference_diagnostics"]
+                    if row["code"] == "rectangular_clip_applied"
+                }
+                assert clipped == {red["id"], blue["id"]}
 
     asyncio.run(verify())
 
@@ -246,7 +309,11 @@ def test_atomic_reversible_batch_edit(commands, tmp_path, layout_worker):
             )
             assert not (tmp_path / "outputs/batch").exists()
             revised = await call(gis, ADJUST, args)
-            patch = json.loads((tmp_path / revised["patch_path"]).read_text())
+            patch_path = tmp_path / revised["patch_path"]
+            patch = json.loads(patch_path.read_text())
+            assert (patch_path.parent / patch["parent_qpt"]).read_bytes() == (
+                tmp_path / base["qpt_path"]
+            ).read_bytes()
             assert patch["parent_sha256"] == listing["qpt_sha256"]
             assert patch["qpt_sha256"] == revised["qpt_sha256"]
             for item, edit in zip(revised["items"], edits, strict=True):

@@ -195,7 +195,7 @@ impl GisServer {
     }
 
     #[tool(
-        description = "Mutating. Move, resize, relabel or restyle one QPT element by stable ID and expected SHA-256. Publishes a new QPT revision and patch. Pass qpt_path from the result to gis_diff_template."
+        description = "Mutating. Move, resize, relabel or restyle one or more QPT elements by stable ID and one expected SHA-256. Publishes a new QPT revision and patch. Pass qpt_path from the result to gis_diff_template."
     )]
     pub async fn gis_adjust_element(
         &self,
@@ -205,7 +205,7 @@ impl GisServer {
     }
 
     #[tool(
-        description = "Mutating. Convert a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest. Use gis_inspect_template to collect PDF items first. The bundle contains empty map frames for subsequent binding."
+        description = "Mutating. Convert a PDF page or a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest. The bundle contains empty map frames for subsequent binding."
     )]
     pub async fn gis_convert_template(
         &self,

@@ -114,7 +114,13 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert picture["box_mm"] == pytest.approx([280 * MM, 185 * MM, 20 * MM, 15 * MM])
             assert len(asset["sha256"]) == 64
             assert any(d["code"] == "unsupported_annotation" for d in layout["diagnostics"])
-            assert any(d["code"] == "unsupported_form" for d in layout["diagnostics"])
+            (form_path,) = [
+                item for item in items if "object_path" in item["provenance"]["locator"]
+            ]
+            assert form_path["type"] == "path"
+            assert form_path["box_mm"] == pytest.approx([300 * MM, 110 * MM, 20 * MM, 20 * MM])
+            assert form_path["provenance"]["locator"]["object_path"] == [8, 1]
+            assert sum(command["op"] == "C" for command in form_path["path"]) == 4
             assert any(d["code"] == "inferred_cell" for d in layout["diagnostics"])
 
             subset = await call(gis, TOOL, {**args, "limit": 1, "offset": 1})

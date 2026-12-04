@@ -36,6 +36,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- PDF layout conversion accepts a full selected PDF page directly. It groups
+  adjacent glyphs into editable QGIS labels with their observed weight and style,
+  aligns labels to the printed baseline, and replaces XML 1.0-forbidden label
+  characters with a recorded diagnostic.
+- PDF layout inspection extracts filled swatches inside nested, rectangularly
+  clipped forms, with inherited optional-content names and object locators.
+- Standalone QPT comparison names XML syntax failures with the parser location.
+- `gis_adjust_element` accepts a batch of edits under one parent digest and
+  publishes a reversible patch with the exact parent snapshot.
+
 - `gis_diff_template` uses exact-scale PDF rasterization, detects missing straight
   edges through densified geometry comparison, and matches nearby rules and rotated
   text fragments more reliably.

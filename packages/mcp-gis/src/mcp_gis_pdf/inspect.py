@@ -1,5 +1,6 @@
 """Extract printed PDF primitives and report ambiguities with source locators."""
 
+import re
 from contextlib import closing, suppress
 from ctypes import byref, c_float, c_int, c_uint, create_string_buffer
 from hashlib import sha256
@@ -10,6 +11,7 @@ import pypdfium2 as pdfium
 from pypdf import PageObject
 from pypdfium2 import raw
 
+from .forms import UnsupportedClip, optional_layers, rectangular_clip
 from .geometry import (
     MM_PER_PT,
     Box,
@@ -18,13 +20,18 @@ from .geometry import (
     bbox,
     cells,
     extent,
+    intersection,
     is_rectangle,
     path_commands,
+    rectangle_commands,
     straight_edges,
 )
+from .vector_diff import text_runs
 
 Record: TypeAlias = dict[str, object]
 MAX_OBJECTS = 2_000
+MAX_FORM_DEPTH = 8
+ObjectPath: TypeAlias = tuple[int, ...]
 MAX_ASSETS = 64
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
@@ -35,6 +42,7 @@ MAX_CELLS = 1_000
 class Locator(TypedDict):
     page: int
     object_index: NotRequired[int]
+    object_path: NotRequired[ObjectPath]
 
 
 class Provenance(TypedDict):
@@ -52,6 +60,30 @@ class Diagnostic(TypedDict):
 
 class LimitExceeded(Exception):
     """The PDF exceeds a document, page, or extraction budget."""
+
+
+def font_traits(font, name: str) -> Record:
+    weight = raw.FPDFFont_GetWeight(font)
+    # Standard Type 1 and some embedded fonts have no usable descriptor weight.
+    style = re.split(r"[-,]", name.partition("+")[2] or name, maxsplit=1)[-1].casefold()
+    for words, value in (
+        (("black", "heavy"), 900),
+        (("extrabold", "ultrabold"), 800),
+        (("semibold", "demibold", "demi"), 600),
+        (("bold",), 700),
+        (("extralight", "ultralight"), 200),
+        (("light",), 300),
+        (("thin",), 100),
+        (("medium",), 500),
+    ):
+        if any(word in style for word in words):
+            weight = value
+            break
+    flags = raw.FPDFFont_GetFlags(font)
+    return {
+        "weight": weight if 1 <= weight <= 1000 else 400,
+        "italic": (flags > 0 and bool(flags & 64)) or "italic" in style or "oblique" in style,
+    }
 
 
 def color(obj: pdfium.PdfObject, *, fill: bool) -> Record | None:
@@ -84,7 +116,7 @@ def ink_fraction(page: pdfium.PdfPage) -> float:
 class PageInspection:
     """Collect records for one PDF page in paint order."""
 
-    def __init__(self, number: int, space: PageSpace, *, include_text_quads: bool = False) -> None:
+    def __init__(self, number: int, space: PageSpace) -> None:
         self.number = number
         self.id = f"page-{number}"
         self.space = space
@@ -93,12 +125,17 @@ class PageInspection:
         self.assets: list[Record] = []
         self.diagnostics: list[Diagnostic] = []
         self.edges: list[Segment] = []
-        self.include_text_quads = include_text_quads
+        self.object_count = 0
 
-    def provenance(self, index: int | None, status: str = "observed") -> Provenance:
+    def item_id(self, index: ObjectPath) -> str:
+        return f"{self.id}-obj-{'-'.join(map(str, index))}"
+
+    def provenance(self, index: ObjectPath | None, status: str = "observed") -> Provenance:
         locator: Locator = {"page": self.number}
         if index is not None:
-            locator["object_index"] = index
+            locator["object_index"] = index[0]
+            if len(index) > 1:
+                locator["object_path"] = index
         return {"source_id": "pdf-1", "locator": locator, "status": status}
 
     def diagnostic(self, code: str, message: str, provenance: Provenance, target: str) -> None:
@@ -106,8 +143,8 @@ class PageInspection:
             {"code": code, "message": message, "provenance": provenance, "target_id": target}
         )
 
-    def unsupported(self, index: int, code: str, message: str) -> None:
-        self.diagnostic(code, message, self.provenance(index, "unsupported"), self.id)
+    def unsupported(self, index: ObjectPath, code: str, message: str) -> None:
+        self.diagnostic(code, message, self.provenance(index, "unsupported"), self.item_id(index))
 
     def item(self, item_id: str, kind: str, box: Box, provenance: Provenance) -> Record:
         return {
@@ -120,7 +157,14 @@ class PageInspection:
             "provenance": provenance,
         }
 
-    def path(self, obj: pdfium.PdfObject, item: Record, index: int) -> bool:
+    def path(
+        self,
+        obj: pdfium.PdfObject,
+        item: Record,
+        index: ObjectPath,
+        matrix: pdfium.PdfMatrix,
+        clip: Box,
+    ) -> bool:
         mode, stroke_on = c_int(), c_int()
         if not raw.FPDFPath_GetDrawMode(obj, byref(mode), byref(stroke_on)):
             self.unsupported(
@@ -131,17 +175,33 @@ class PageInspection:
         stroke = color(obj, fill=False) if stroke_on.value else None
         if fill is None and stroke is None:
             return False
-        commands = path_commands(obj, self.space)
+        commands = path_commands(obj, self.space, matrix)
         if not commands or not any(command["points_mm"] for command in commands):
             self.unsupported(
                 index, "unsupported_path", "Path exceeds the segment limit or is invalid."
             )
             return False
         box = bbox(point for command in commands for point in command["points_mm"])
-        clipped = self.clip(box)
+        clipped = intersection(box, clip)
         if clipped is None:
             return False
         edges = straight_edges(commands)
+        if clipped != box and clipped != intersection(box, self.paper):
+            if fill is None or not is_rectangle(edges) or min(extent(clipped)[2:]) <= 0:
+                self.unsupported(index, "unsupported_clip", "Partly clipped path was omitted.")
+                return False
+            if stroke is not None:
+                self.unsupported(index, "unsupported_clip_stroke", "Clipped stroke was omitted.")
+                stroke = None
+            self.diagnostic(
+                "rectangular_clip_applied",
+                "Intersected the filled rectangle with its PDF clip.",
+                self.provenance(index),
+                self.item_id(index),
+            )
+            commands = rectangle_commands(clipped)
+            box = clipped
+            edges = straight_edges(commands)
         item.update(
             type="line" if len(edges) == 1 and len(commands) == 2 else "path",
             box_mm=extent(clipped),
@@ -159,7 +219,6 @@ class PageInspection:
         if stroke is not None:
             width = c_float()
             if raw.FPDFPageObj_GetStrokeWidth(obj, byref(width)):
-                matrix = obj.get_matrix()
                 scale_x, scale_y = hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d)
                 stroke["width_mm"] = width.value * scale_x * self.space.user_unit * MM_PER_PT
                 if abs(scale_x - scale_y) > 1e-5:
@@ -189,7 +248,14 @@ class PageInspection:
                 )
         return True
 
-    def label(self, obj: pdfium.PdfTextObj, item: Record, index: int) -> bool:
+    def label(
+        self,
+        obj: pdfium.PdfTextObj,
+        item: Record,
+        index: ObjectPath,
+        matrix: pdfium.PdfMatrix,
+        parent: pdfium.PdfMatrix,
+    ) -> bool:
         mode = raw.FPDFTextObj_GetTextRenderMode(obj)
         if mode in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP):
             if mode == raw.FPDF_TEXTRENDERMODE_CLIP:
@@ -204,9 +270,12 @@ class PageInspection:
             )
             return False
         literal = obj.extract()
-        if not literal.strip():
-            return False
-        matrix = obj.get_matrix()
+        if not literal:
+            # PDFium can omit a space-only object from the text page.
+            if any(item["box_mm"][2:]):
+                return False
+            literal = " "
+            item["_space_only"] = True
         text: Record = {"literal": literal, "baseline_mm": self.space.point(matrix.e, matrix.f)}
         font = raw.FPDFTextObj_GetFont(obj)
         font_length = raw.FPDFFont_GetBaseFontName(font, None, 0) if font else 0
@@ -216,6 +285,7 @@ class PageInspection:
             name = create_string_buffer(font_length)
             if raw.FPDFFont_GetBaseFontName(font, name, font_length):
                 text["font"] = name.value.decode("utf-8", errors="replace")
+                text.update(font_traits(font, text["font"]))
         if raw.FPDFTextObj_GetFontSize(obj, byref(size)):
             text["size_pt"] = size.value * hypot(matrix.c, matrix.d) * self.space.user_unit
         if "font" not in text or "size_pt" not in text:
@@ -226,10 +296,10 @@ class PageInspection:
             anchor="baseline_start",
             rotation_deg=self.space.rotation_of(matrix),
         )
-        if self.include_text_quads:
+        if literal.strip():
             with suppress(pdfium.PdfiumError):
                 item["_text_quad_mm"] = [
-                    self.space.point(*point) for point in obj.get_quad_points()
+                    self.space.point(*parent.on_point(*point)) for point in obj.get_quad_points()
                 ]
         for key, modes in (
             ("fill", (0, 2, 4, 6)),
@@ -241,7 +311,9 @@ class PageInspection:
                     item[key] = paint
         return "fill" in item or "stroke" in item
 
-    def picture(self, obj: pdfium.PdfImage, item: Record, index: int) -> bool:
+    def picture(
+        self, obj: pdfium.PdfImage, item: Record, index: ObjectPath, matrix: pdfium.PdfMatrix
+    ) -> bool:
         width, height = obj.get_px_size()
         length = raw.FPDFImageObj_GetImageDataRaw(obj, None, 0)
         if len(self.assets) >= MAX_ASSETS or length > MAX_IMAGE_BYTES:
@@ -262,47 +334,93 @@ class PageInspection:
                 "provenance": self.provenance(index),
             }
         )
-        item.update(
-            type="picture", asset_id=asset_id, rotation_deg=self.space.rotation_of(obj.get_matrix())
-        )
+        item.update(type="picture", asset_id=asset_id, rotation_deg=self.space.rotation_of(matrix))
         return True
 
-    def clip(self, box: Box) -> Box | None:
-        clipped: Box = (
-            max(box[0], self.paper[0]),
-            max(box[1], self.paper[1]),
-            min(box[2], self.paper[2]),
-            min(box[3], self.paper[3]),
-        )
-        return clipped if clipped[0] <= clipped[2] and clipped[1] <= clipped[3] else None
+    def objects(
+        self,
+        page: pdfium.PdfPage,
+        text,
+        form=None,
+        prefix: ObjectPath = (),
+        parent: pdfium.PdfMatrix | None = None,
+        clip: Box | None = None,
+        roles: tuple[str, ...] = (),
+    ) -> None:
+        clip = self.paper if clip is None else clip
+        parent = pdfium.PdfMatrix() if parent is None else parent
+        for position, obj in enumerate(
+            page.get_objects(form=form, level=len(prefix), max_depth=1, textpage=text), 1
+        ):
+            index = (*prefix, position)
+            self.object_count += 1
+            if self.object_count > MAX_OBJECTS:
+                raise LimitExceeded
+            try:
+                active = c_int(1)
+                if raw.FPDFPageObj_GetIsActive(obj, byref(active)) and not active.value:
+                    continue
+                object_clip = rectangular_clip(obj, self.space, parent, clip)
+                if object_clip is None:
+                    continue
+                matrix = obj.get_matrix().multiply(parent)
+                object_roles = tuple(dict.fromkeys((*roles, *optional_layers(obj))))
+                if obj.type == raw.FPDF_PAGEOBJ_FORM:
+                    if len(index) >= MAX_FORM_DEPTH:
+                        self.unsupported(
+                            index, "unsupported_form_depth", "Nested form was omitted."
+                        )
+                    else:
+                        self.objects(page, text, obj, index, matrix, object_clip, object_roles)
+                else:
+                    self.observe(obj, index, matrix, parent, object_clip, object_roles)
+            except UnsupportedClip:
+                self.unsupported(index, "unsupported_clip", "Nonrectangular PDF clip was omitted.")
+            except pdfium.PdfiumError:
+                self.unsupported(index, "unreadable_object", "PDFium could not inspect the object.")
 
-    def observe(self, obj: pdfium.PdfObject, index: int) -> None:
-        active = c_int(1)
-        if raw.FPDFPageObj_GetIsActive(obj, byref(active)) and not active.value:
-            return
-        box = self.space.bounds(obj.get_bounds())
-        clipped = self.clip(box)
+    def observe(self, obj, index, matrix, parent, clip, roles) -> None:
+        left, bottom, right, top = obj.get_bounds()
+        box = bbox(
+            self.space.point(*parent.on_point(x, y))
+            for x, y in (
+                (left, bottom),
+                (left, top),
+                (right, bottom),
+                (right, top),
+            )
+        )
+        clipped = intersection(box, clip)
         if clipped is None:
             return
-        item_id = f"{self.id}-obj-{index}"
-        item = self.item(item_id, "path", clipped, self.provenance(index))
-        clip_path = raw.FPDFPageObj_GetClipPath(obj)
-        has_clip = bool(clip_path and raw.FPDFClipPath_CountPaths(clip_path) > 0)
-        if has_clip:
-            self.unsupported(index, "unsupported_clip", "Object clipping mask was omitted.")
-            return
+        item = self.item(self.item_id(index), "path", clipped, self.provenance(index))
+        if roles:
+            item["layer_roles"] = [
+                name
+                if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                else "ocg-" + sha256(name.encode()).hexdigest()[:16]
+                for name in roles
+            ]
+            item["evidence"] = [
+                {
+                    "property": "pdf_optional_content_names",
+                    "value": roles,
+                    "provenance": self.provenance(index),
+                }
+            ]
         if obj.type != raw.FPDF_PAGEOBJ_PATH and clipped != box:
+            if clipped != intersection(box, self.paper):
+                self.unsupported(index, "unsupported_clip", "Partly clipped object was omitted.")
+                return
             self.unsupported(index, "crop_clipped_object", "Object is partly outside the page box.")
         if isinstance(obj, pdfium.PdfTextObj):
-            accepted = self.label(obj, item, index)
+            accepted = self.label(obj, item, index, matrix, parent)
         elif isinstance(obj, pdfium.PdfImage):
-            accepted = self.picture(obj, item, index)
+            accepted = self.picture(obj, item, index, matrix)
         elif obj.type == raw.FPDF_PAGEOBJ_PATH:
-            accepted = self.path(obj, item, index)
+            accepted = self.path(obj, item, index, matrix, clip)
         else:
-            kind = {raw.FPDF_PAGEOBJ_FORM: "form", raw.FPDF_PAGEOBJ_SHADING: "shading"}.get(
-                obj.type, "unknown"
-            )
+            kind = "shading" if obj.type == raw.FPDF_PAGEOBJ_SHADING else "unknown"
             self.unsupported(index, f"unsupported_{kind}", f"PDF {kind} object was omitted.")
             accepted = False
         if accepted:
@@ -337,7 +455,7 @@ def inspect_page(
     metadata: PageObject,
     source: Record,
     number: int,
-    window: range,
+    window: range | None,
     *,
     measure_ink: bool = True,
     include_text_quads: bool = False,
@@ -345,17 +463,17 @@ def inspect_page(
     space = PageSpace(page.get_bbox(), page.get_rotation(), float(metadata.user_unit))
     if not isfinite(space.user_unit) or space.user_unit <= 0 or min(page.get_size()) <= 0:
         raise ValueError("Invalid page size or UserUnit.")
-    inspection = PageInspection(number, space, include_text_quads=include_text_quads)
+    inspection = PageInspection(number, space)
     if raw.FPDFPage_CountObjects(page) > MAX_OBJECTS:
         raise LimitExceeded
     with closing(page.get_textpage()) as text:
-        for index, obj in enumerate(page.get_objects(max_depth=1, textpage=text), 1):
-            try:
-                inspection.observe(obj, index)
-            except pdfium.PdfiumError:
-                inspection.unsupported(
-                    index, "unreadable_object", "PDFium could not inspect the object."
-                )
+        inspection.objects(page, text)
+    if not include_text_quads:
+        inspection.items = text_runs(inspection.items, glyphs_only=True)
+        for z_order, item in enumerate(inspection.items):
+            item["z_order"] = z_order
+            item.pop("_text_quad_mm", None)
+            item.pop("_space_only", None)
     inspection.add_cells()
     if raw.FPDFPage_GetAnnotCount(page):
         inspection.diagnostic(
@@ -364,18 +482,17 @@ def inspect_page(
             inspection.provenance(None, "unsupported"),
             inspection.id,
         )
-    items = inspection.items[window.start : window.stop]
+    items = inspection.items if window is None else inspection.items[window.start : window.stop]
     visible_ids = {item["id"] for item in items} | {inspection.id}
+    merged_targets = {key: item["id"] for item in items for key in item.get("source_item_ids", ())}
+    all_ids = {item["id"] for item in inspection.items}
+    all_ids.update(key for item in inspection.items for key in item.get("source_item_ids", ()))
     diagnostics, omitted = [], []
     for record in inspection.diagnostics:
-        locator = record["provenance"]["locator"]
-        object_index = locator.get("object_index")
-        if record["target_id"] != inspection.id:
-            if record["target_id"] in visible_ids:
-                diagnostics.append(record)
-        elif object_index is None or f"{inspection.id}-obj-{object_index}" in visible_ids:
-            diagnostics.append(record)
-        elif window.start == 0:
+        target = merged_targets.get(record["target_id"], record["target_id"])
+        if window is None or target in visible_ids:
+            diagnostics.append({**record, "target_id": target})
+        elif window.start == 0 and record["target_id"] not in all_ids:
             omitted.append(record)
     diagnostics.extend(omitted[:50])
     if len(omitted) > 50:

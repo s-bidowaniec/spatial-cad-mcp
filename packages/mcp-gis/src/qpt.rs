@@ -23,7 +23,11 @@ pub(crate) static WORKERS: Semaphore = Semaphore::const_new(2);
 #[serde(deny_unknown_fields)]
 pub struct ConvertTemplateParams {
     /// Complete layout-template/1 JSON file, relative to MCP_CAD_WORKSPACE_ROOT.
-    layout_path: String,
+    layout_path: Option<String>,
+    /// PDF source, as an alternative to layout_path.
+    pdf_path: Option<String>,
+    /// One-based PDF page, defaults to 1. Only used with pdf_path.
+    page: Option<u32>,
     /// New plain directory name under outputs. The bundle contains layout.qpt and manifest.json.
     output_name: String,
     /// Exact PDF font name to installed QGIS family. Defaults to an empty table.
@@ -46,7 +50,17 @@ async fn convert(
     sandbox: &WorkspaceSandbox,
     params: ConvertTemplateParams,
 ) -> Result<Value, ToolError> {
-    let source = resolve_input_file(sandbox, &params.layout_path)?;
+    let source = match (&params.layout_path, &params.pdf_path, params.page) {
+        (Some(path), None, None) | (None, Some(path), None | Some(1..)) => {
+            resolve_input_file(sandbox, path)?
+        }
+        _ => {
+            return Err(ToolError::new(
+                "invalid_input",
+                "Use exactly one of layout_path or pdf_path, and a positive page only with pdf_path.",
+            ));
+        }
+    };
     let output = sandbox
         .resolve_output(&params.output_name)
         .map_err(ToolError::from_sandbox)?;
@@ -72,7 +86,8 @@ async fn convert(
         &request,
         json!({
             "root": sandbox.root(),
-            "layout": source,
+            "source": source,
+            "pdf_page": params.pdf_path.as_ref().map(|_| params.page.unwrap_or(1)),
             "font_substitutions": params.font_substitutions,
             "schema": serde_json::from_str::<Value>(SCHEMA).map_err(|_| stage_error())?,
         })
@@ -168,6 +183,9 @@ async fn read_report(mut child: tokio::process::Child) -> Result<Value, ToolErro
     let report: Value = serde_json::from_slice(&output).map_err(|_| unavailable())?;
     if let Some(error) = report["error"].as_str() {
         let error = worker_error(error);
+        if let Some(detail) = report["detail"].as_str() {
+            return Err(error.with_hint(detail.to_owned()));
+        }
         if let Some(status) = report["qgis_exit_status"].as_i64() {
             return Err(error.with_hint(format!(
                 "PyQGIS worker exited with status {status}. Stderr contents were redacted."
@@ -223,6 +241,7 @@ fn worker_error(code: &str) -> ToolError {
             "cannot_open_pdf",
             "Use valid, unencrypted PDFs with readable page contents.",
         ),
+        "qpt_xml_syntax" => ("qpt_xml_syntax", "The QPT is not well-formed XML."),
         "unsupported_qpt" => (
             "unsupported_qpt",
             "Provide a standalone QPT using native template items and embedded PNG pictures.",

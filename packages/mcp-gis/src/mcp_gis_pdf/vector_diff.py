@@ -77,7 +77,7 @@ def projected_bounds(record, direction):
     return min(positions), max(positions)
 
 
-def text_runs(items):
+def text_runs(items, *, glyphs_only=False):
     """Join adjacent PDF text fragments on a common baseline, including QGIS glyph runs."""
     runs = []
     for prior, item in pairwise([None, *items]):
@@ -87,6 +87,11 @@ def text_runs(items):
             continue
         previous = runs[-1]
         a, b = previous["text"], text
+        if glyphs_only and (
+            len(prior["text"]["literal"].strip()) > 1 or len(b["literal"].strip()) > 1
+        ):
+            runs.append(item)
+            continue
         angle = radians(previous["rotation_deg"])
         direction = cos(angle), sin(angle)
         normal = -direction[1], direction[0]
@@ -97,16 +102,23 @@ def text_runs(items):
             a.get("font") == b.get("font")
             and isclose(a.get("size_pt", 0), b.get("size_pt", 0), rel_tol=1e-6)
             and previous.get("fill") == item.get("fill")
+            and previous.get("stroke") == item.get("stroke")
+            and previous.get("layer_roles") == item.get("layer_roles")
+            and a.get("weight") == b.get("weight")
+            and a.get("italic") == b.get("italic")
             and angle_distance(previous["rotation_deg"], item["rotation_deg"]) < 0.01
         )
         if not same_style or abs(across) > 0.08 or not em_mm:
             runs.append(item)
             continue
 
+        if glyphs_only and len(a["literal"]) + len(b["literal"]) > 1024:
+            runs.append(item)
+            continue
         start, end = projected_bounds(prior, direction)
         next_start, _ = projected_bounds(item, direction)
         gap = next_start - end
-        if next_start < start or not -0.5 * em_mm <= gap <= 0.48 * em_mm:
+        if next_start < start - 0.08 or not -0.5 * em_mm <= gap <= 0.48 * em_mm:
             runs.append(item)
             continue
         x1, y1, x2, y2 = corners(previous)
@@ -114,23 +126,26 @@ def text_runs(items):
         x, y = min(x1, r1), min(y1, s1)
         needs_space = (
             gap > 0.27 * em_mm
-            and not a["literal"].endswith(" ")
-            and not b["literal"].startswith(" ")
+            and not a["literal"][-1:].isspace()
+            and not b["literal"][:1].isspace()
         )
         separator = " " if needs_space else ""
+        right = b["literal"]
+        if item.get("_space_only") and not prior.get("_space_only") and a["literal"].endswith(" "):
+            # The text-page API may have appended this same space to the prior glyph.
+            right = ""
         runs[-1] = {
             **previous,
             "source_item_ids": [*previous.get("source_item_ids", [previous["id"]]), item["id"]],
             "box_mm": [x, y, max(x2, r2) - x, max(y2, s2) - y],
-            "text": {**a, "literal": a["literal"] + separator + b["literal"]},
+            "text": {**a, "literal": a["literal"] + separator + right},
         }
-    return runs
+    return [item for item in runs if not item.get("text") or item["text"]["literal"].strip()]
 
 
 def clip_flags(item, clipped):
-    locator = item["provenance"]["locator"].get("object_index")
-    return locator in clipped or any(
-        int(item_id.rsplit("-", 1)[1]) in clipped for item_id in item.get("source_item_ids", ())
+    return item["id"] in clipped or any(
+        item_id in clipped for item_id in item.get("source_item_ids", ())
     )
 
 
