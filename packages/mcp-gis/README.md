@@ -9,7 +9,9 @@ layout candidates. Use `gis_convert_template` to generate an editable QGIS templ
 bundle from the complete neutral layout. The [layout guide](../../docs/layout-template.md)
 covers worker setup, font substitution, and portable assets. Use `gis_diff_template`
 to reload a standalone QPT and compare it with a reference PDF, with optional
-report and preview images.
+report and preview images. Use `gis_list_elements` and `gis_adjust_element` to
+inspect an editable template, publish individual element edits as new revisions,
+and compare each revision with the same reference.
 
 ## DXF conversion
 

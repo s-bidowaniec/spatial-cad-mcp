@@ -60,7 +60,9 @@ def pairing_score(reference, candidate, distance):
         return distance
     bounds = bounds_distance(reference, candidate)
     if reference["type"] != candidate["type"]:
-        return bounds
+        # Prefer the same type at near-equal distances, while allowing a frame
+        # that lost an edge to match its replacement path.
+        return bounds + 0.1
     period = 180 if reference["type"] == "line" else 360
     angle = angle_distance(orientation(reference), orientation(candidate), period)
     return bounds + MATCH_MM * angle / (period / 2)
@@ -110,7 +112,12 @@ def text_runs(items):
         x1, y1, x2, y2 = corners(previous)
         r1, s1, r2, s2 = corners(item)
         x, y = min(x1, r1), min(y1, s1)
-        separator = " " if gap > 0.27 * em_mm else ""
+        needs_space = (
+            gap > 0.27 * em_mm
+            and not a["literal"].endswith(" ")
+            and not b["literal"].startswith(" ")
+        )
+        separator = " " if needs_space else ""
         runs[-1] = {
             **previous,
             "source_item_ids": [*previous.get("source_item_ids", [previous["id"]]), item["id"]],

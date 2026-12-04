@@ -136,3 +136,37 @@ def test_rotated_fragments_match_their_unsplit_label(tmp_path, angle):
     vector = compare(tmp_path)["vector"]
     assert vector["reference_records"] == vector["candidate_records"] == vector["matched"] == 1
     assert vector["changed"] == 0
+
+
+def test_pdfium_word_boundary_does_not_double_space(tmp_path):
+    for name in ("reference", "candidate"):
+        pdf = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(180, 180), invariant=True)
+        pdf.setFont("Helvetica", 20)
+        if name == "reference":
+            pdf.drawString(20, 90, "MAP TITLE")
+        else:
+            pdf.drawString(20, 90, "MAP")
+            pdf.drawString(20 + stringWidth("MAP", "Helvetica", 20) + 7, 90, "TITLE")
+        pdf.save()
+
+    vector = compare(tmp_path)["vector"]
+    assert vector["matched"] == 1
+    assert all(not change.get("text_changed") for change in vector["changes"])
+
+
+def test_close_rules_with_shared_bounds_prefer_the_same_type(tmp_path):
+    for name, line_shift, frame_shift in (("reference", 0, 0), ("candidate", 0.125, 0.25)):
+        pdf = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(180, 180), invariant=True)
+        shapes = [
+            (pdf.line, (20 + line_shift, 20, 120 + line_shift, 120)),
+            (pdf.rect, (20 + frame_shift, 20, 100, 100)),
+        ]
+        for draw, args in reversed(shapes) if line_shift else shapes:
+            draw(*args)
+        pdf.save()
+
+    vector = compare(tmp_path)["vector"]
+    assert vector["matched"] == vector["changed"] == 2
+    assert sorted(change["edge_delta_mm"] for change in vector["changes"]) == pytest.approx(
+        [0.125 / PT_PER_MM, 0.25 / PT_PER_MM]
+    )

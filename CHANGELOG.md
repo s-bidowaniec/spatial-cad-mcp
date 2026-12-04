@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `gis_diff_template` for physical-grid pixel and vector comparison of a QGIS
   layout or rendered PDF against a reference PDF, with overlay and heatmap output.
+- `gis_list_elements` and `gis_adjust_element` for paginated inspection and
+  hash-checked revisions of standalone QGIS layouts, with a typed patch per revision.
 - Tighter editable bounds for rotated QGIS labels, preserved filled-only compound
   paths, consistent conversion diagnostics, and platform-gated atomic publication.
 
@@ -37,6 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `gis_diff_template` uses exact-scale PDF rasterization, detects missing straight
   edges through densified geometry comparison, and matches nearby rules and rotated
   text fragments more reliably.
+- Layout comparison avoids adding a second word space after PDF text extraction and
+  favors same-type matches for rules with nearly identical bounds.
 - Rust MCP servers return the documented exit code 2 for missing or invalid workspace configuration.
 
 ### Changed

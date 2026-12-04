@@ -172,6 +172,40 @@ appear gray. The worker caps the common raster at 20 million pixels, each PDF at
 32 MiB and 32 pages, the QPT at 8 MiB, named regions at 16 and exclusion boxes at 32.
 The selected PDF pages use the same PDF object limits as inspection.
 
+## Adjust elements and compare revisions
+
+1. Call `gis_list_elements` with `qpt_path`. The response contains the revision
+   `qpt_sha256`, element `total`, and `items` in template order. Pass
+   `next_offset` as `offset` to continue listing, with an optional `limit`
+   of 1–25. Each item reports its stable ID, native type, lock state,
+   one-based page number, and editable style fields. Labels include a preview
+   of up to 128 characters.
+2. Call `gis_adjust_element` with the same `qpt_path`, its hash as
+   `expected_sha256`, an `element_id` from the listing, and a fresh
+   `output_name`. Supply at least one of `box_mm`, `text`, and `style`.
+   The tool publishes `layout.qpt` and `patch.json` in the named output
+   directory. The patch records the requested changes and both revision hashes.
+3. Pass the returned `qpt_path` to `gis_diff_template` with the same
+   `reference_pdf_path` and comparison settings. To undo, compare or edit
+   starting from the previous QPT and its hash. Repeat with the revised QPT
+   to apply another change.
+
+`box_mm` is `[x, y, width, height]`. The origin is the top-left corner of the
+element on its current page. Width and height are measured along the element's
+local axes. The existing rotation is used to check that the element rectangle
+fits on the page. A horizontal or vertical polyline may have one zero dimension.
+
+Labels accept replacement plain `text`, `text_color` and `font_size_pt` (1–144).
+Simple shapes, polygons and empty map frames accept `fill_color`, `stroke_color`
+and `stroke_width_mm` (0–10). Polylines accept the stroke fields. Color values
+use `#RRGGBB` or `#AARRGGBB`. Pictures support geometry edits and keep their
+embedded image.
+
+Both tools use the standalone QPT subset supported by `gis_diff_template`.
+Elements use unique IDs, with a stored UUID used for an unnamed item. Page
+objects are omitted. Mutations reject stale hashes, unknown IDs, locked
+elements, unsupported edits, out-of-page geometry and existing output names.
+
 ## Dependency and distribution choice
 
 The optional package uses separately installed wheels. No PDF engine binaries are

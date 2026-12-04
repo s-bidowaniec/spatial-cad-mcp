@@ -191,6 +191,34 @@ fn worker_error(code: &str) -> ToolError {
             "invalid_input",
             "Select existing pages and valid comparison options.",
         ),
+        "invalid_adjustment" => (
+            "invalid_input",
+            "Supply a valid box, plain label text or style supported by the target element.",
+        ),
+        "stale_layout_revision" => (
+            "stale_layout_revision",
+            "List the elements again and use the SHA-256 of the current template.",
+        ),
+        "ambiguous_layout_elements" => (
+            "ambiguous_layout_elements",
+            "Use unique element IDs and UUIDs. IDs must fit within 128 bytes.",
+        ),
+        "layout_element_not_found" => (
+            "layout_element_not_found",
+            "Select an element ID returned by gis_list_elements.",
+        ),
+        "layout_element_not_editable" => (
+            "layout_element_not_editable",
+            "Select an unlocked element that supports the requested geometry.",
+        ),
+        "layout_element_out_of_bounds" => (
+            "layout_element_out_of_bounds",
+            "Keep the rotated element rectangle within its current page.",
+        ),
+        "qgis_adjustment_failed" => (
+            "qgis_adjustment_failed",
+            "QGIS could not load or edit the standalone layout.",
+        ),
         "cannot_open_pdf" => (
             "cannot_open_pdf",
             "Use valid, unencrypted PDFs with readable page contents.",

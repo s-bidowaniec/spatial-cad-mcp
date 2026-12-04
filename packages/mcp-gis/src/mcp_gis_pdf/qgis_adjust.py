@@ -1,0 +1,257 @@
+"""Inspect or edit native layout items from a validated, resource-free QPT."""
+
+import json
+import resource
+import sys
+from math import isclose
+from pathlib import Path
+
+try:
+    from qgis.core import (
+        Qgis,
+        QgsApplication,
+        QgsLayoutItemLabel,
+        QgsLayoutItemMap,
+        QgsLayoutItemPicture,
+        QgsLayoutItemPolygon,
+        QgsLayoutItemPolyline,
+        QgsLayoutItemShape,
+        QgsLayoutMeasurement,
+        QgsLayoutSize,
+        QgsPrintLayout,
+        QgsProject,
+        QgsReadWriteContext,
+        QgsSimpleFillSymbolLayer,
+        QgsSimpleLineSymbolLayer,
+    )
+    from qgis.PyQt.QtCore import Qt
+    from qgis.PyQt.QtGui import QColor
+    from qgis.PyQt.QtXml import QDomDocument
+except ImportError:
+    sys.exit(2)
+
+KINDS = {
+    QgsLayoutItemLabel: "label",
+    QgsLayoutItemMap: "map",
+    QgsLayoutItemPicture: "picture",
+    QgsLayoutItemPolygon: "polygon",
+    QgsLayoutItemPolyline: "polyline",
+    QgsLayoutItemShape: "shape",
+}
+MM = Qgis.RenderUnit.Millimeters
+PT = Qgis.RenderUnit.Points
+TOLERANCE_MM = 0.0001
+
+
+class AdjustmentError(Exception):
+    pass
+
+
+def box_mm(item, paper):
+    origin = item.mapToScene(0, 0) - paper.pos()
+    return [origin.x(), origin.y(), item.rect().width(), item.rect().height()]
+
+
+def color_name(color):
+    mode = QColor.HexRgb if color.alpha() == 255 else QColor.HexArgb
+    return color.name(mode)
+
+
+def style_controls(item):
+    """Return current value and setter for each supported native paint property."""
+    if isinstance(item, QgsLayoutItemLabel):
+        fmt = item.textFormat()
+
+        def apply(method, value):
+            method(value)
+            item.setTextFormat(fmt)
+
+        def size(value):
+            fmt.setSizeUnit(PT)
+            apply(fmt.setSize, value)
+
+        return {
+            "text_color": (
+                color_name(fmt.color()),
+                lambda value: apply(fmt.setColor, QColor(value)),
+            ),
+            "font_size_pt": (fmt.size() if fmt.sizeUnit() == PT else None, size),
+        }
+    if isinstance(item, QgsLayoutItemMap):
+
+        def fill(value):
+            item.setBackgroundEnabled(True)
+            item.setBackgroundColor(QColor(value))
+
+        def stroke(value):
+            item.setFrameEnabled(True)
+            item.setFrameStrokeColor(QColor(value))
+
+        def width(value):
+            item.setFrameEnabled(True)
+            item.setFrameStrokeWidth(QgsLayoutMeasurement(value))
+
+        return {
+            "fill_color": (
+                color_name(item.backgroundColor()) if item.hasBackground() else None,
+                fill,
+            ),
+            "stroke_color": (
+                color_name(item.frameStrokeColor()) if item.frameEnabled() else None,
+                stroke,
+            ),
+            "stroke_width_mm": (
+                item.layout().convertToLayoutUnits(item.frameStrokeWidth())
+                if item.frameEnabled()
+                else None,
+                width,
+            ),
+        }
+    if not isinstance(item, (QgsLayoutItemShape, QgsLayoutItemPolygon, QgsLayoutItemPolyline)):
+        return {}
+    symbol = item.symbol()
+    if symbol.symbolLayerCount() != 1:
+        return {}
+    layer = symbol.symbolLayer(0)
+    if isinstance(layer, QgsSimpleLineSymbolLayer):
+
+        def width(value):
+            layer.setWidthUnit(MM)
+            layer.setWidth(value)
+
+        return {
+            "stroke_color": (
+                color_name(layer.color()),
+                lambda value: layer.setColor(QColor(value)),
+            ),
+            "stroke_width_mm": (layer.width() if layer.widthUnit() == MM else None, width),
+        }
+    if isinstance(layer, QgsSimpleFillSymbolLayer):
+
+        def stroke(value):
+            layer.setStrokeColor(QColor(value))
+            if layer.strokeStyle() == Qt.NoPen:
+                layer.setStrokeStyle(Qt.SolidLine)
+
+        def width(value):
+            if layer.strokeStyle() == Qt.NoPen:
+                layer.setStrokeStyle(Qt.SolidLine)
+            layer.setStrokeWidthUnit(MM)
+            layer.setStrokeWidth(value)
+
+        def fill(value):
+            layer.setFillColor(QColor(value))
+            if layer.brushStyle() == Qt.NoBrush:
+                layer.setBrushStyle(Qt.SolidPattern)
+
+        return {
+            "fill_color": (color_name(layer.fillColor()), fill),
+            "stroke_color": (color_name(layer.strokeColor()), stroke),
+            "stroke_width_mm": (
+                layer.strokeWidth() if layer.strokeWidthUnit() == MM else None,
+                width,
+            ),
+        }
+    return {}
+
+
+def summary(item, key, paper):
+    row = {
+        "id": key,
+        "type": KINDS[type(item)],
+        "page": item.page() + 1,
+        "box_mm": box_mm(item, paper),
+        "rotation_deg": item.itemRotation(),
+        "locked": item.isLocked(),
+        "style": {key: value for key, (value, _) in style_controls(item).items()},
+    }
+    if isinstance(item, QgsLayoutItemLabel):
+        text = item.text()
+        row.update(text=text[:128], text_truncated=len(text) > 128)
+    return row
+
+
+def apply_patch(item, paper, job):
+    if item.isLocked():
+        raise AdjustmentError("layout_element_not_editable")
+    style = style_controls(item)
+    text, box = job["text"], job["box_mm"]
+    changes = job["style"] or {}
+    if changes.keys() - style.keys() or (
+        text is not None and not isinstance(item, QgsLayoutItemLabel)
+    ):
+        raise AdjustmentError("invalid_adjustment")
+    if box is not None:
+        x, y, width, height = box
+        if not max(width, height) or (
+            not min(width, height) and not isinstance(item, QgsLayoutItemPolyline)
+        ):
+            raise AdjustmentError("invalid_adjustment")
+        page = item.page()
+        item.attemptResize(QgsLayoutSize(width, height))
+        current_x, current_y, _, _ = box_mm(item, paper)
+        item.attemptMoveBy(x - current_x, y - current_y)
+        actual = box_mm(item, paper)
+        if not all(isclose(a, b, abs_tol=TOLERANCE_MM) for a, b in zip(actual, box, strict=True)):
+            raise AdjustmentError("layout_element_not_editable")
+        bounds = item.mapToScene(item.rect()).boundingRect().translated(-paper.pos())
+        if (
+            item.page() != page
+            or bounds.left() < -TOLERANCE_MM
+            or bounds.top() < -TOLERANCE_MM
+            or bounds.right() > paper.rect().width() + TOLERANCE_MM
+            or bounds.bottom() > paper.rect().height() + TOLERANCE_MM
+        ):
+            raise AdjustmentError("layout_element_out_of_bounds")
+    if text is not None:
+        item.setText(text)
+    for key, value in changes.items():
+        style[key][1](value)
+
+
+def main() -> int:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (8 * 1024**2, 8 * 1024**2))
+    request = Path(sys.argv[1])
+    stage = request.parent
+    job = json.loads(request.read_text(encoding="utf-8"))
+    app = QgsApplication([], False)
+    app.initQgis()
+    project = QgsProject()
+    layout = QgsPrintLayout(project)
+    context = QgsReadWriteContext()
+    doc = QDomDocument()
+    if not doc.setContent((stage / "reload.qpt").read_text(encoding="utf-8"))[0]:
+        return 1
+    items, loaded = layout.loadFromTemplate(doc, context)
+    if not loaded:
+        return 1
+    try:
+        rows = []
+        by_id = {item.id(): item for item in items if type(item) in KINDS}
+        for key, worker_id in job["targets"].items():
+            item = by_id.get(worker_id)
+            if item is None:
+                raise AdjustmentError("layout_element_not_editable")
+            paper = layout.pageCollection().page(item.page())
+            if paper is None:
+                raise AdjustmentError("layout_element_out_of_bounds")
+            if "element_id" in job:
+                apply_patch(item, paper, job)
+                out = QDomDocument()
+                root = out.createElement("Layout")
+                out.appendChild(root)
+                if not item.writeXml(root, out, context):
+                    return 1
+                (stage / "element.xml").write_text(out.toString(), encoding="utf-8")
+            rows.append(summary(item, key, paper))
+        result = {"items": rows}
+    except AdjustmentError as exc:
+        result = {"error": str(exc)}
+    (stage / "element-result.json").write_text(
+        json.dumps(result, allow_nan=False), encoding="utf-8"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
