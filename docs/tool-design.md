@@ -25,6 +25,9 @@ tool *output* are consumed by LLMs whose context is expensive and finite.
 PDF layout inspection uses `gis_inspect_template` for the page summary and item slices.
 The mutating `gis_convert_template` returns the paths and counts for the new QPT bundle.
 See the [layout contract](layout-template.md) for worker setup and limits.
+`gis_diff_template` compares a reference PDF with a reloaded standalone QPT or
+rendered candidate PDF. It returns bounded pixel and vector statistics and can
+publish a detailed JSON report and two preview images as a new output bundle.
 
 ## 3. Response envelope
 

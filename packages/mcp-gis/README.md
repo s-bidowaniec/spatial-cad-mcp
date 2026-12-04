@@ -7,7 +7,9 @@ The tool index and workspace setup are in the [agent guide](../../docs/agent-gui
 Use the read-only `gis_inspect_template` tool for printed appearance, geometry and
 layout candidates. Use `gis_convert_template` to generate an editable QGIS template
 bundle from the complete neutral layout. The [layout guide](../../docs/layout-template.md)
-covers worker setup, font substitution, and portable assets.
+covers worker setup, font substitution, and portable assets. Use `gis_diff_template`
+to reload a standalone QPT and compare it with a reference PDF, with optional
+report and preview images.
 
 ## DXF conversion
 

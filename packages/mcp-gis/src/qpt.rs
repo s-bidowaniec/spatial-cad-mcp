@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     env, fs,
+    path::Path,
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -16,7 +17,7 @@ use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore, time::timeout};
 
 const TOOL: &str = "gis_convert_template";
 const SCHEMA: &str = include_str!("../../../schemas/layout-template.v1.schema.json");
-static WORKERS: Semaphore = Semaphore::const_new(2);
+pub(crate) static WORKERS: Semaphore = Semaphore::const_new(2);
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -60,10 +61,7 @@ async fn convert(
         ));
     }
     let _slot = WORKERS.try_acquire().map_err(|_| {
-        let mut error = ToolError::new(
-            "qgis_worker_busy",
-            "Retry after a QGIS conversion finishes.",
-        );
+        let mut error = ToolError::new("qgis_worker_busy", "Retry after a layout worker finishes.");
         error.retryable = true;
         error
     })?;
@@ -82,34 +80,8 @@ async fn convert(
     )
     .map_err(|_| stage_error())?;
 
-    let executable = env::var_os("MCP_CAD_PDF_PYTHON").unwrap_or_else(|| "python3".into());
-    let child = Command::new(executable)
-        .args(["-I", "-B", "-m", "mcp_gis_pdf.convert"])
-        .arg(&request)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| worker_error("qgis_worker_unavailable"))?;
-    let report = timeout(Duration::from_secs(25), read_report(child))
-        .await
-        .map_err(|_| worker_error("layout_limit_exceeded"))??;
-
-    let bundle = stage.path().join("bundle");
-    rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        &bundle,
-        rustix::fs::CWD,
-        &output,
-        rustix::fs::RenameFlags::NOREPLACE,
-    )
-    .map_err(|error| {
-        if error == rustix::io::Errno::EXIST {
-            ToolError::new("output_exists", "Choose a new, unique output name.")
-        } else {
-            stage_error()
-        }
-    })?;
+    let report = run_worker(&request, "mcp_gis_pdf.convert").await?;
+    publish_bundle(&stage.path().join("bundle"), &output)?;
     Ok(json!({
         "qpt_path": format!("outputs/{}/layout.qpt", params.output_name),
         "manifest_path": format!("outputs/{}/manifest.json", params.output_name),
@@ -120,18 +92,70 @@ async fn convert(
     }))
 }
 
+pub(crate) async fn run_worker(request: &Path, module: &str) -> Result<Value, ToolError> {
+    let executable = env::var_os("MCP_CAD_PDF_PYTHON").unwrap_or_else(|| "python3".into());
+    let child = Command::new(executable)
+        .args(["-I", "-B", "-m", module])
+        .arg(request)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| worker_error("qgis_worker_unavailable"))?;
+    timeout(Duration::from_secs(25), read_report(child))
+        .await
+        .map_err(|_| worker_error("layout_limit_exceeded"))?
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn publish_bundle(bundle: &Path, output: &Path) -> Result<(), ToolError> {
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        bundle,
+        rustix::fs::CWD,
+        output,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(|error| match error {
+        rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY => {
+            ToolError::new("output_exists", "Choose a new, unique output name.")
+        }
+        rustix::io::Errno::NOSYS | rustix::io::Errno::INVAL | rustix::io::Errno::OPNOTSUPP => {
+            publication_unavailable()
+        }
+        _ => stage_error(),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn publish_bundle(_: &Path, _: &Path) -> Result<(), ToolError> {
+    Err(publication_unavailable())
+}
+
+fn publication_unavailable() -> ToolError {
+    ToolError::new(
+        "layout_publication_unavailable",
+        "Bundle publication requires a filesystem with atomic no-replace directory rename.",
+    )
+}
+
 async fn read_report(mut child: tokio::process::Child) -> Result<Value, ToolError> {
     let unavailable = || worker_error("qgis_worker_unavailable");
     let mut output = Vec::new();
     let mut diagnostics = Vec::new();
-    let mut stdout = child.stdout.take().ok_or_else(unavailable)?.take(4097);
+    const REPORT_LIMIT: usize = 32 * 1024;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(unavailable)?
+        .take((REPORT_LIMIT + 1) as u64);
     let mut stderr = child.stderr.take().ok_or_else(unavailable)?.take(4097);
     tokio::try_join!(
         stdout.read_to_end(&mut output),
         stderr.read_to_end(&mut diagnostics)
     )
     .map_err(|_| unavailable())?;
-    if output.len() > 4096 || diagnostics.len() > 4096 {
+    if output.len() > REPORT_LIMIT || diagnostics.len() > 4096 {
         return Err(unavailable());
     }
     let status = child.wait().await.map_err(|_| unavailable())?;
@@ -154,7 +178,7 @@ async fn read_report(mut child: tokio::process::Child) -> Result<Value, ToolErro
     Ok(report)
 }
 
-fn stage_error() -> ToolError {
+pub(crate) fn stage_error() -> ToolError {
     ToolError::new(
         "internal_error",
         "Could not stage or publish the layout bundle.",
@@ -163,6 +187,23 @@ fn stage_error() -> ToolError {
 
 fn worker_error(code: &str) -> ToolError {
     let (code, message) = match code {
+        "invalid_input" => (
+            "invalid_input",
+            "Select existing pages and valid comparison options.",
+        ),
+        "cannot_open_pdf" => (
+            "cannot_open_pdf",
+            "Use valid, unencrypted PDFs with readable page contents.",
+        ),
+        "unsupported_qpt" => (
+            "unsupported_qpt",
+            "Provide a standalone QPT using native template items and embedded PNG pictures.",
+        ),
+        "qgis_render_failed" => (
+            "qgis_render_failed",
+            "QGIS could not reload or render the layout.",
+        ),
+
         "invalid_layout_template" => (
             "invalid_layout_template",
             "Supply a complete, valid layout-template/1 JSON file.",

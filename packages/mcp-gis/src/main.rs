@@ -5,6 +5,7 @@
 
 mod dataset;
 mod dxf;
+mod layout_diff;
 mod location;
 mod pdf;
 mod qpt;

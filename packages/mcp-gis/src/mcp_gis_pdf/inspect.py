@@ -327,7 +327,13 @@ class PageInspection:
 
 
 def inspect_page(
-    page: pdfium.PdfPage, metadata: PageObject, source: Record, number: int, window: range
+    page: pdfium.PdfPage,
+    metadata: PageObject,
+    source: Record,
+    number: int,
+    window: range,
+    *,
+    measure_ink: bool = True,
 ) -> Record:
     space = PageSpace(page.get_bbox(), page.get_rotation(), float(metadata.user_unit))
     if not isfinite(space.user_unit) or space.user_unit <= 0 or min(page.get_size()) <= 0:
@@ -396,7 +402,7 @@ def inspect_page(
                         "rotation_deg": space.rotation,
                         "user_unit": space.user_unit,
                     },
-                    "visible_ink_fraction": ink_fraction(page),
+                    **({"visible_ink_fraction": ink_fraction(page)} if measure_ink else {}),
                     "items": items,
                 }
             ],

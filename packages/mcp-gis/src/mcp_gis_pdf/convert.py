@@ -176,7 +176,14 @@ def write_assets(
                 "source_sha256": asset["sha256"],
             }
             continue
-        diagnostics.append({"code": "asset_unavailable", "target_id": asset_id})
+        diagnostics.append(
+            {
+                "code": "asset_unavailable",
+                "message": "The source image could not be verified or decoded.",
+                "target_id": asset_id,
+                "provenance": asset["provenance"],
+            }
+        )
     return files
 
 
@@ -199,22 +206,24 @@ def convert(request_path: Path) -> dict:
         ),
         encoding="utf-8",
     )
-    executable = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
-    result = subprocess.run(
-        [executable, "-I", "-B", str(Path(__file__).with_name("qgis_worker.py")), str(job)],
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QGIS_CUSTOM_CONFIG_PATH": str(stage)},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        timeout=15,
-        check=False,
-    )
-    if result.returncode:
-        code = "qgis_worker_unavailable" if result.returncode == 2 else "qgis_conversion_failed"
-        raise ConversionError(code, qgis_exit_status=result.returncode)
+    run_qgis("qgis_worker.py", job, "qgis_conversion_failed")
     report = json.loads((stage / "qgis-result.json").read_text(encoding="utf-8"))
     diagnostics.extend(report["diagnostics"])
     if layout["styles"]:
-        diagnostics.append({"code": "layer_styles_unbound"})
+        fallback_provenance = {
+            "source_id": "conversion",
+            "locator": {"field": "styles"},
+            "status": "unsupported",
+        }
+        diagnostics.extend(
+            {
+                "code": "layer_styles_unbound",
+                "message": "The layer style requires a bound project layer.",
+                "target_id": style["id"],
+                "provenance": style.get("provenance", fallback_provenance),
+            }
+            for style in layout["styles"]
+        )
     manifest = {"assets": list(assets.values()), "diagnostics": diagnostics}
     (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return {
@@ -223,6 +232,25 @@ def convert(request_path: Path) -> dict:
         "asset_count": len(assets),
         "diagnostic_count": len(diagnostics),
     }
+
+
+def run_qgis(worker: str, job: Path, failure: str) -> None:
+    executable = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
+    result = subprocess.run(
+        [executable, "-I", "-B", str(Path(__file__).with_name(worker)), str(job)],
+        env={
+            **os.environ,
+            "QT_QPA_PLATFORM": "offscreen",
+            "QGIS_CUSTOM_CONFIG_PATH": str(job.parent),
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+        check=False,
+    )
+    if result.returncode:
+        code = "qgis_worker_unavailable" if result.returncode == 2 else failure
+        raise ConversionError(code, qgis_exit_status=result.returncode)
 
 
 def main() -> None:

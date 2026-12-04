@@ -1,4 +1,4 @@
-# PDF layout inspection and QGIS conversion
+# PDF layout inspection, QGIS conversion and visual comparison
 
 Use `gis_inspect_template` to inventory the printed appearance of a PDF. The tool
 returns a slice of the neutral [layout-template/1 schema](../schemas/layout-template.v1.schema.json).
@@ -95,8 +95,10 @@ names. Without an entry, the worker looks for the source family by name. When
 a family is unavailable, the worker uses the system default and reports the
 requested and selected families. Missing, changed or unsupported image assets
 produce a picture outline and diagnostics. External raster assets support
-PNG and JPEG. Compound paths retain available strokes and curved paths are
-approximated by editable nodes with diagnostics.
+PNG and JPEG. Filled compound paths without a stroke are rewound into editable
+polygons. Compound paths with both paint types retain available strokes and
+report omitted fills. Curves are approximated by editable nodes. Diagnostics
+always contain `code`, `message` and `provenance`, with `target_id` where applicable.
 
 Map frames are empty until binding. When binding a frame to layers, clear its
 data-defined Layers override and set the intended layer list, CRS and extent.
@@ -110,7 +112,63 @@ the assets at 64 entries and 32 million total decoded pixels, and the worker at
 `qgis_worker_unavailable` means the required Python worker could not start.
 `qgis_conversion_failed` reports a QGIS conversion failure.
 `layout_limit_exceeded` reports a resource limit. Retry `qgis_worker_busy` after
-another conversion finishes. Use a new bundle name after `output_exists`.
+another layout job finishes. Use a new bundle name after `output_exists`.
+Bundle publication uses an atomic no-replace directory rename qualified on Linux.
+`layout_publication_unavailable` indicates that the platform or filesystem lacks
+that operation.
+
+## Compare a layout with a reference PDF
+
+```json
+{
+  "reference_pdf_path": "layouts/reference.pdf",
+  "qpt_path": "outputs/sample-qgis/layout.qpt",
+  "reference_page": 1,
+  "candidate_page": 1,
+  "dpi": 150,
+  "regions": [{"id": "title", "box_mm": [10, 10, 60, 25]}],
+  "output_name": "sample-diff"
+}
+```
+
+`gis_diff_template` reloads the standalone QPT into an empty headless QGIS
+project and renders it to a temporary PDF. The QPT must use the converter's
+native item and symbol subset, with embedded PNGs. Templates containing
+external resources, HTML, expressions or bound layers return `unsupported_qpt`.
+For a layout rendered in its bound project, pass the resulting PDF as
+`candidate_pdf_path` instead of `qpt_path`. All input paths are workspace-relative.
+Both page numbers are one-based and default to 1.
+
+The report gives each PDF's CropBox, MediaBox, effective box, rotation,
+UserUnit and displayed size. Size deltas are candidate minus reference.
+Raster statistics use the common physical extent from the top left at 36–300
+DPI, with no fitting, translation or registration. A pixel changes when any
+RGB channel differs by more than `pixel_threshold` (0–254, default 32).
+Ink pixels have a channel below 235 in either image. An empty denominator
+produces a null fraction. Rectangular regions use top-left millimetres and
+report the same statistics. For references with different map content, supply
+map interiors as `exclude_mm` rectangles using the same coordinates. Pixels in
+those rectangles are masked, and vector items fully inside are excluded. Compare
+map interiors only when both maps have equivalent layer bindings, extent, CRS
+and scale.
+
+The vector summary gives comparable, excluded, matched, changed and unmatched
+record counts. Pairing uses record type and proximity within 3 mm, with adjacent
+text fragments grouped on their baseline. Changed records include measured edge,
+baseline and bounds deltas in millimetres, text edits and clipping changes where
+observed, and paint changes. Changes and unmatched records in the report identify
+their applicable regions. Review PDF inspection diagnostics for clipping, forms,
+outlined text and other content with limited vector extraction. Pixel statistics
+include visible ink from such content.
+
+Without `output_name` the tool returns statistics only. With it, the tool
+publishes `diff.json`, `overlay.png` and `heatmap.png` in a new bundle and
+returns their paths. The detailed report includes diagnostics, source hashes and
+worker versions. The overlay averages the two RGB images. The heatmap runs from
+white at zero difference to red at maximum channel difference. Excluded pixels
+appear gray. The worker caps the common raster at 20 million pixels, each PDF at
+32 MiB and 32 pages, the QPT at 8 MiB, named regions at 16 and exclusion boxes at 32.
+The selected PDF pages use the same PDF object limits as inspection.
 
 ## Dependency and distribution choice
 
