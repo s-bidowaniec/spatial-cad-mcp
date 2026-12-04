@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `gis_convert_template` for editable QGIS templates with relocatable assets,
   configurable font substitutions, and diagnostics for unresolved layout elements.
 
+- `gis_diff_template` for physical-grid pixel and vector comparison of a QGIS
+  layout or rendered PDF against a reference PDF, with overlay and heatmap output.
+- Tighter editable bounds for rotated QGIS labels, preserved filled-only compound
+  paths, consistent conversion diagnostics, and platform-gated atomic publication.
+
 - `gis_admin_lookup` and `gis_cadastre_lookup` for Germany and Poland, with CRS
   transformation, intersection shares, a provider registry and source attribution.
   Public-service failures return retryable `E_EXTERNAL`.
@@ -29,6 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `gis_diff_template` uses exact-scale PDF rasterization, detects missing straight
+  edges through densified geometry comparison, and matches nearby rules and rotated
+  text fragments more reliably.
 - Rust MCP servers return the documented exit code 2 for missing or invalid workspace configuration.
 
 ### Changed

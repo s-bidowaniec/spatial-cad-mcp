@@ -32,7 +32,7 @@ try:
         QgsRectangle,
         QgsTextFormat,
     )
-    from qgis.PyQt.QtCore import QPointF
+    from qgis.PyQt.QtCore import QPointF, Qt
     from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase, QPainterPath, QPolygonF
     from qgis.PyQt.QtXml import QDomDocument
 except ImportError:
@@ -85,9 +85,14 @@ class LayoutBuilder:
         self.default_font = QFontDatabase.systemFont(QFontDatabase.GeneralFont)
         self.count = 0
 
-    def diagnostic(self, item: dict, code: str, **details: str) -> None:
+    def diagnostic(self, item: dict, code: str, message: str) -> None:
         self.diagnostics.append(
-            {"code": code, "target_id": item["id"], "provenance": item["provenance"], **details}
+            {
+                "code": code,
+                "message": message,
+                "target_id": item["id"],
+                "provenance": item["provenance"],
+            }
         )
 
     def add(
@@ -113,10 +118,10 @@ class LayoutBuilder:
         if family is None:
             family = self.default_font.family()
             self.diagnostic(
-                item, "font_missing", source_font=name, requested=desired, family=family
+                item, "font_missing", f"Font {desired!r} is unavailable. Using {family!r}."
             )
         elif desired != name:
-            self.diagnostic(item, "font_substituted", source_font=name, family=family)
+            self.diagnostic(item, "font_substituted", f"Using {family!r} for {name!r}.")
         size_pt = source.get("size_pt") or max(1, self.default_font.pointSizeF())
         font = QFont(family)
         font.setPointSizeF(size_pt)
@@ -129,11 +134,17 @@ class LayoutBuilder:
         literal = source.get("literal")
         if literal is None:
             literal = "{" + source["field_ref"] + "}"
-            self.diagnostic(item, "field_unbound")
+            self.diagnostic(
+                item, "field_unbound", "The field reference was written as an editable placeholder."
+            )
         if "[%" in literal:
             # Layout labels evaluate QGIS expressions even in plain-text mode.
             literal = literal.replace("[%", "[\u200b%")
-            self.diagnostic(item, "label_expression_escaped")
+            self.diagnostic(
+                item,
+                "label_expression_escaped",
+                "The expression delimiter was escaped to preserve literal text.",
+            )
         label = QgsLayoutItemLabel(self.layout)
         label.setMargin(0)
         label.setText(literal)
@@ -147,6 +158,8 @@ class LayoutBuilder:
             angle = math.radians(rotation)
             x += math.sin(angle) * ascent_mm
             y -= math.cos(angle) * ascent_mm
+        if rotation % 180:
+            width, height = size.width(), size.height()
         self.add(
             label,
             item,
@@ -169,10 +182,26 @@ class LayoutBuilder:
                 case "Z":
                     path.closeSubpath()
         segments = path.toSubpathPolygons()
-        if len(segments) > 1:
-            self.diagnostic(item, "compound_path")
+        if len(segments) > 1 and "fill" in item:
+            if "stroke" not in item:
+                # Qt rewinds the rings into a single editable polygon with preserved holes.
+                if item.get("fill_rule") == "nonzero":
+                    path.setFillRule(Qt.WindingFill)
+                    path = path.simplified()
+                segments = [path.toFillPolygon()]
+                self.diagnostic(
+                    item, "compound_path", "The compound fill was rewound into a polygon."
+                )
+            else:
+                self.diagnostic(
+                    item, "compound_path", "The compound fill was omitted. Strokes were retained."
+                )
         if any(command["op"] == "C" for command in item["path"]):
-            self.diagnostic(item, "curve_segmentized")
+            self.diagnostic(
+                item,
+                "curve_segmentized",
+                "The curve was approximated with editable straight segments.",
+            )
         for index, segment in enumerate(segments):
             if len(segment) < 2:
                 continue
@@ -226,7 +255,9 @@ class LayoutBuilder:
             native = QgsLayoutItemShape(self.layout)
             native.setSymbol(fill_symbol(item))
             if kind == "picture":
-                self.diagnostic(item, "picture_placeholder", asset_id=item["asset_id"])
+                self.diagnostic(
+                    item, "picture_placeholder", "A placeholder replaces the unavailable picture."
+                )
                 native.setSymbol(
                     fill_symbol(
                         {
@@ -244,12 +275,16 @@ class LayoutBuilder:
                 kind in {"legend", "scalebar", "north_arrow"}
                 and not {"fill", "stroke"} & item.keys()
             ):
-                self.diagnostic(item, "unbound_layout_item")
+                self.diagnostic(
+                    item, "unbound_layout_item", "This item needs project or layer binding."
+                )
         self.add(native, item, page, box, rotation)
         if isinstance(native, QgsLayoutItemPicture):
             native.setPicturePath(self.assets[item["asset_id"]])
             if native.isMissingImage():
-                self.diagnostic(item, "picture_decode_failed", asset_id=item["asset_id"])
+                self.diagnostic(
+                    item, "picture_decode_failed", "QGIS could not decode the embedded picture."
+                )
         if isinstance(native, QgsLayoutItemMap) and min(box[2:]) > 0:
             native.zoomToExtent(QgsRectangle(0, 0, *box[2:]))
 

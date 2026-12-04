@@ -14,6 +14,7 @@ use crate::dataset::{
     FeatureSummary, GisFormat, LayerSchema, LayerSummary, PointMatchSummary, export_bbox_geojson,
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
+use crate::layout_diff::{DiffTemplateParams, diff_template};
 use crate::location::{LocationParams, lookup};
 use crate::pdf::{InspectTemplateParams, inspect_template};
 use crate::qpt::{ConvertTemplateParams, convert_template};
@@ -190,6 +191,16 @@ impl GisServer {
         Parameters(params): Parameters<ConvertTemplateParams>,
     ) -> Envelope {
         convert_template(&self.sandbox, params).await
+    }
+
+    #[tool(
+        description = "Compare a reloaded QGIS print layout or candidate PDF with a reference PDF on a common physical grid. Returns pixel and vector statistics and optionally publishes a report, overlay and heatmap."
+    )]
+    pub async fn gis_diff_template(
+        &self,
+        Parameters(params): Parameters<DiffTemplateParams>,
+    ) -> Envelope {
+        diff_template(&self.sandbox, params).await
     }
 
     #[tool(

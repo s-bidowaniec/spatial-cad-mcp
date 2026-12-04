@@ -1,7 +1,7 @@
 [project]
 name = "mcp-gis-pdf"
 version = "0.1.0"
-description = "Bounded PDF layout inspection worker for the spatial-cad-mcp GIS server."
+description = "Bounded PDF inspection, QGIS layout conversion and visual comparison workers."
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 dependencies = ["pypdf>=6.10,<7", "pypdfium2>=5.15.2,<6", "shapely>=2.1,<3", "mcp-cad-core", "jsonschema>=4.25,<5", "pillow>=11"]

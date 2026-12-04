@@ -47,6 +47,8 @@ def check_xml(qpt: Path, page: dict, family: str) -> bytes:
     label = next(items[item["id"]] for item in page["items"] if item["type"] == "label")
     assert label.get("labelText") == "Sample"
     assert float(label.attrib["itemRotation"]) % 360 == pytest.approx(270)
+    width, height, _ = label.attrib["size"].split(",")
+    assert float(height) < float(width) / 2
     assert label.find(".//text-style").get("fontFamily") == family
     assert str(qpt.parent) not in qpt.read_text(encoding="utf-8")
     picture = next(items[item["id"]] for item in page["items"] if item["type"] == "picture")
@@ -99,6 +101,16 @@ def test_convert_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert png == (manifest.parent / asset["path"]).read_bytes()
             assert asset["sha256"] == hashlib.sha256(png).hexdigest()
             assert any(row["code"] == "font_substituted" for row in info["diagnostics"])
+            assert all(
+                {"code", "message", "provenance"} <= row.keys() for row in info["diagnostics"]
+            )
+
+            comparison = await call(
+                gis,
+                "gis_diff_template",
+                {"qpt_path": report["qpt_path"], "reference_pdf_path": pdf_layout.name},
+            )
+            assert comparison["vector"]["matched"] >= 5
 
             moved = tmp_path / "relocated"
             shutil.move(qpt.parent, moved)
@@ -125,6 +137,9 @@ def test_convert_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert any(row["code"] == "font_missing" for row in info["diagnostics"])
             assert any(row["code"] == "asset_unavailable" for row in info["diagnostics"])
             assert any(row["code"] == "picture_placeholder" for row in info["diagnostics"])
+            assert all(
+                {"code", "message", "provenance"} <= row.keys() for row in info["diagnostics"]
+            )
             await call(gis, TOOL, args, "output_exists")
 
     asyncio.run(verify())
@@ -165,5 +180,50 @@ def test_conversion_rejects_indirect_asset_escape(commands, tmp_path, pdf_layout
                 "path_outside_workspace",
             )
             assert not (workspace / "outputs/sample").exists()
+
+    asyncio.run(verify())
+
+
+def test_convert_filled_compound_path(commands, tmp_path, monkeypatch):
+    from reportlab.pdfgen.canvas import Canvas
+
+    if not qgis_available():
+        pytest.skip("System PyQGIS is unavailable")
+    monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
+    monkeypatch.setenv("MCP_CAD_QGIS_PYTHON", QGIS_PYTHON)
+    pdf = Canvas(str(tmp_path / "compound.pdf"), pagesize=(144, 144), invariant=True)
+    path = pdf.beginPath()
+    path.rect(10, 10, 80, 80)
+    path.rect(30, 30, 40, 40)
+    pdf.drawPath(path, stroke=0, fill=1, fillMode=0)
+    pdf.save()
+
+    async def verify():
+        async with connect(commands, "mcp-gis", tmp_path) as gis:
+            inspected = await call(gis, INSPECT, {"pdf_path": "compound.pdf"})
+            layout = inspected["layout"]
+            (item,) = layout["pages"][0]["items"]
+            (tmp_path / "layout.json").write_text(json.dumps(layout))
+            report = await call(
+                gis, TOOL, {"layout_path": "layout.json", "output_name": "compound"}
+            )
+            root = ET.parse(tmp_path / report["qpt_path"]).getroot()
+            assert root.find(f'.//LayoutItem[@id="{item["id"]}"]') is not None
+            comparison = await call(
+                gis,
+                "gis_diff_template",
+                {
+                    "qpt_path": report["qpt_path"],
+                    "reference_pdf_path": "compound.pdf",
+                    "regions": [
+                        {"id": "hole", "box_mm": [13, 29, 8, 7]},
+                        {"id": "fill", "box_mm": [6, 22, 3, 2]},
+                    ],
+                },
+            )
+            hole, fill = comparison["pixel"]["regions"]
+            assert hole["ink_pixels"] == 0
+            assert fill["ink_pixels"] == fill["compared_pixels"] > 0
+            assert fill["changed_pixels"] == 0
 
     asyncio.run(verify())
