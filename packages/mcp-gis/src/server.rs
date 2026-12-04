@@ -14,6 +14,7 @@ use crate::dataset::{
     FeatureSummary, GisFormat, LayerSchema, LayerSummary, PointMatchSummary, export_bbox_geojson,
     extract_schema, query_features, query_features_by_point, summarize_dataset,
 };
+use crate::layout_adjust::{AdjustElementParams, ListElementsParams, adjust_element, list_elements};
 use crate::layout_diff::{DiffTemplateParams, diff_template};
 use crate::location::{LocationParams, lookup};
 use crate::pdf::{InspectTemplateParams, inspect_template};
@@ -183,6 +184,26 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Read-only. List standalone QGIS layout elements by stable ID with page-relative geometry, editable style and the QPT revision hash. Use this before gis_adjust_element."
+    )]
+    pub async fn gis_list_elements(
+        &self,
+        Parameters(params): Parameters<ListElementsParams>,
+    ) -> Envelope {
+        list_elements(&self.sandbox, params).await
+    }
+
+    #[tool(
+        description = "Mutating. Move, resize, relabel or restyle one QPT element by stable ID and expected SHA-256. Publishes a new QPT revision and patch. Pass qpt_path from the result to gis_diff_template."
+    )]
+    pub async fn gis_adjust_element(
+        &self,
+        Parameters(params): Parameters<AdjustElementParams>,
+    ) -> Envelope {
+        adjust_element(&self.sandbox, params).await
+    }
+
     #[tool(
         description = "Mutating. Convert a complete layout-template/1 document into an editable QGIS template bundle with a relative asset manifest. Use gis_inspect_template to collect PDF items first. The bundle contains empty map frames for subsequent binding."
     )]

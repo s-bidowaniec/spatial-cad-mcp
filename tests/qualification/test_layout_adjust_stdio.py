@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import sys
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -74,6 +75,10 @@ def test_adjust_generated_layout(commands, tmp_path, pdf_layout, monkeypatch):
             report = await call(gis, ADJUST, args)
             revised_path = report["qpt_path"]
             assert revised_path == "outputs/revision/layout.qpt"
+            patch = json.loads((tmp_path / report["patch_path"]).read_text(encoding="utf-8"))
+            assert patch["parent_sha256"] == listing["qpt_sha256"]
+            assert patch["element_id"] == label["id"]
+            assert patch["qpt_sha256"] == report["qpt_sha256"]
             revised = await call(gis, LIST, {"qpt_path": revised_path})
             assert revised["qpt_sha256"] == report["qpt_sha256"] != listing["qpt_sha256"]
             revised_items = {item["id"]: item for item in revised["items"]}
@@ -85,6 +90,8 @@ def test_adjust_generated_layout(commands, tmp_path, pdf_layout, monkeypatch):
             assert changed["style"]["font_size_pt"] == 11
             assert changed["style"]["text_color"] == "#1a4d80"
             await call(gis, ADJUST, args, "output_exists")
+            repeated = await call(gis, ADJUST, {**args, "output_name": "same-revision"})
+            assert repeated["qpt_sha256"] == report["qpt_sha256"]
 
             async def compare(path):
                 return await call(
@@ -98,5 +105,47 @@ def test_adjust_generated_layout(commands, tmp_path, pdf_layout, monkeypatch):
             assert before["pixel"] != after["pixel"]
             assert source.read_bytes() == original
             assert (await compare(source_path))["pixel"] == before["pixel"]
+
+            rule = next(item for item in items.values() if item["type"] == "polyline")
+            x, y, w, h = rule["box_mm"]
+            moved = [x + 1, y + 1, w * 0.9, h * 0.9]
+            styled = await call(
+                gis,
+                ADJUST,
+                {
+                    "qpt_path": revised_path,
+                    "expected_sha256": revised["qpt_sha256"],
+                    "element_id": rule["id"],
+                    "box_mm": moved,
+                    "style": {"stroke_color": "#4488cc", "stroke_width_mm": 0.7},
+                    "output_name": "rule",
+                },
+            )
+            listed = await call(gis, LIST, {"qpt_path": styled["qpt_path"]})
+            saved = next(item for item in listed["items"] if item["id"] == rule["id"])
+            assert saved["box_mm"] == pytest.approx(moved, abs=1e-4)
+            assert saved["style"] == {"stroke_color": "#4488cc", "stroke_width_mm": 0.7}
+            assert (await compare(styled["qpt_path"]))["pixel"] != after["pixel"]
+
+            picture = next(item for item in items.values() if item["type"] == "picture")
+            x, y, w, h = picture["box_mm"]
+            moved = [x + 1, y - 1, w + 1, h + 1]
+            result = await call(
+                gis,
+                ADJUST,
+                {
+                    "qpt_path": source_path,
+                    "expected_sha256": listing["qpt_sha256"],
+                    "element_id": picture["id"],
+                    "box_mm": moved,
+                    "output_name": "picture",
+                },
+            )
+            assert result["item"]["box_mm"] == pytest.approx(moved, abs=1e-4)
+            selector = f'.//LayoutItem[@id="{picture["id"]}"]'
+            originals = ET.fromstring(original)
+            adjusted = ET.parse(tmp_path / result["qpt_path"])
+            assert adjusted.find(selector).get("file") == originals.find(selector).get("file")
+            assert (await compare(result["qpt_path"]))["pixel"] != before["pixel"]
 
     asyncio.run(verify())
