@@ -83,7 +83,7 @@ def test_location_tools_reject_invalid_geometry(commands, tmp_path):
     ],
 )
 def test_public_location_providers(
-    commands, tmp_path, country, crs, geometry, tool, field, identifier
+    commands, tmp_path, *, country, crs, geometry, tool, field, identifier
 ):
     async def workflow():
         async with connect(commands, "mcp-gis", tmp_path) as gis:

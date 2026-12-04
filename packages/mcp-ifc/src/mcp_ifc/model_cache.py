@@ -61,6 +61,7 @@ class IfcModelCache:
         return model
 
     def clear(self) -> None:
+        """Release all cached models."""
         with self._lock:
             self._entries.clear()
 

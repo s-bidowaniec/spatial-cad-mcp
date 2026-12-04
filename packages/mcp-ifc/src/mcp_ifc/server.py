@@ -69,6 +69,7 @@ def ifc_summary(ifc_path: str) -> CallToolResult:
     Args:
         ifc_path: Path to the .ifc file relative to the workspace root
             (MCP_CAD_WORKSPACE_ROOT). Absolute paths inside the root also work.
+
     """
     return to_result(t.ifc_summary(ifc_path))
 
@@ -94,6 +95,7 @@ def ifc_query_elements(
             e.g. "Wall.*[0-9]". Invalid regex -> invalid_input error.
         limit: Page size, 1..200 (larger values are clamped).
         offset: Zero-based index of the first returned element.
+
     """
     return to_result(t.ifc_query_elements(ifc_path, ifc_class, name_pattern, limit, offset))
 
@@ -108,6 +110,7 @@ def ifc_get_psets(ifc_path: str, global_id: str) -> CallToolResult:
     Args:
         ifc_path: Path to the .ifc file relative to the workspace root.
         global_id: 22-character IFC GlobalId of the element.
+
     """
     return to_result(t.ifc_get_psets(ifc_path, global_id))
 
@@ -135,6 +138,7 @@ def ifc_validate_required_props(
         pset_name: Optional property set scope, e.g. Pset_WallCommon.
         limit: Max issue records returned, 1..200 (clamped).
         offset: Zero-based index of the first returned issue record.
+
     """
     return to_result(
         t.ifc_validate_required_props(ifc_path, ifc_class, properties, pset_name, limit, offset)
@@ -148,10 +152,9 @@ def main() -> None:
         sandbox = workspace_sandbox()
     except SandboxError as exc:
         # Fail fast: without a valid workspace the server cannot do anything useful.
-        print(f"mcp-ifc: refusing to start: {exc.message}", file=sys.stderr)
-        print(
-            f"Set {WORKSPACE_ROOT_ENV}=/absolute/path/to/your/ifc/workspace and retry.",
-            file=sys.stderr,
+        sys.stderr.write(
+            f"mcp-ifc: refusing to start: {exc.message}\n"
+            f"Set {WORKSPACE_ROOT_ENV}=/absolute/path/to/your/ifc/workspace and retry.\n"
         )
         raise SystemExit(2) from None
     _logger.info("mcp-ifc %s starting (workspace=%s, transport=stdio)", __version__, sandbox.root)

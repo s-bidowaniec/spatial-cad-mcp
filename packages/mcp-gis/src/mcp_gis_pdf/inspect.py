@@ -3,6 +3,7 @@
 import re
 from contextlib import closing, suppress
 from ctypes import byref, c_float, c_int, c_uint, create_string_buffer
+from dataclasses import dataclass
 from hashlib import sha256
 from math import hypot, isfinite
 from typing import NotRequired, TypeAlias, TypedDict
@@ -38,21 +39,52 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_GRID_EDGES = 256
 MAX_CELLS = 1_000
+MAX_FONT_WEIGHT = 1_000
+INK_THRESHOLD = 250
+LINE_COMMANDS = 2
+STROKE_SCALE_TOLERANCE = 1e-5
+MAX_SWATCH_MM = 20
+MAX_TEXT_BYTES = 2_048
+MAX_FONT_NAME_BYTES_WITH_NUL = 301
+MAX_OMITTED_DIAGNOSTICS = 50
+
+
+@dataclass(frozen=True)
+class InspectionOptions:
+    """Controls for pixel measurements and text geometry in a page inventory."""
+
+    measure_ink: bool = True
+    include_text_quads: bool = False
+
+
+@dataclass(frozen=True)
+class _Form:
+    object: pdfium.PdfObject
+    index: ObjectPath
+    transform: pdfium.PdfMatrix
+    clip: Box
+    roles: tuple[str, ...]
 
 
 class Locator(TypedDict):
+    """Location of an observation within a page and its nested objects."""
+
     page: int
     object_index: NotRequired[int]
     object_path: NotRequired[ObjectPath]
 
 
 class Provenance(TypedDict):
+    """Source and observation details attached to a layout item."""
+
     source_id: str
     locator: Locator
     status: str
 
 
 class Diagnostic(TypedDict):
+    """Diagnostic associated with an inspected item."""
+
     code: str
     message: str
     provenance: Provenance
@@ -64,10 +96,11 @@ class LimitExceeded(Exception):
 
 
 def font_traits(font, name: str) -> Record:
+    """Read PDF font traits used to approximate the original typography."""
     weight = raw.FPDFFont_GetWeight(font)
     style = re.split(r"[-,]", name.partition("+")[2] or name, maxsplit=1)[-1].casefold()
     # Standard Type 1 and some embedded fonts have no usable descriptor weight.
-    if not 1 <= weight <= 1000:
+    if not 1 <= weight <= MAX_FONT_WEIGHT:
         weight = 400
         for words, value in (
             (("black", "heavy"), 900),
@@ -90,6 +123,7 @@ def font_traits(font, name: str) -> Record:
 
 
 def color(obj: pdfium.PdfObject, *, fill: bool) -> Record | None:
+    """Read a PDF object fill or stroke color."""
     getter = raw.FPDFPageObj_GetFillColor if fill else raw.FPDFPageObj_GetStrokeColor
     r, g, b, a = c_uint(), c_uint(), c_uint(), c_uint()
     if not getter(obj, byref(r), byref(g), byref(b), byref(a)) or not a.value:
@@ -102,13 +136,14 @@ def color(obj: pdfium.PdfObject, *, fill: bool) -> Record | None:
 
 
 def ink_fraction(page: pdfium.PdfPage) -> float:
+    """Estimate the page fraction occupied by nonwhite pixels."""
     with closing(
         page.render(scale=1024 / max(page.get_size()), grayscale=True, draw_annots=False)
     ) as bitmap:
         pixels = memoryview(bitmap.buffer).cast("B")
         ink = sum(
             sum(
-                value < 250
+                value < INK_THRESHOLD
                 for value in pixels[y * bitmap.stride : y * bitmap.stride + bitmap.width]
             )
             for y in range(bitmap.height)
@@ -131,9 +166,11 @@ class PageInspection:
         self.object_count = 0
 
     def item_id(self, index: ObjectPath) -> str:
+        """Build an item identifier from its page and object path."""
         return f"{self.id}-obj-{'-'.join(map(str, index))}"
 
     def provenance(self, index: ObjectPath | None, status: str = "observed") -> Provenance:
+        """Build provenance for a page or nested PDF object."""
         locator: Locator = {"page": self.number}
         if index is not None:
             locator["object_index"] = index[0]
@@ -142,14 +179,17 @@ class PageInspection:
         return {"source_id": "pdf-1", "locator": locator, "status": status}
 
     def diagnostic(self, code: str, message: str, provenance: Provenance, target: str) -> None:
+        """Append a diagnostic associated with an inspected target."""
         self.diagnostics.append(
             {"code": code, "message": message, "provenance": provenance, "target_id": target}
         )
 
     def unsupported(self, index: ObjectPath, code: str, message: str) -> None:
+        """Record why a PDF object cannot be represented."""
         self.diagnostic(code, message, self.provenance(index, "unsupported"), self.item_id(index))
 
     def item(self, item_id: str, kind: str, box: Box, provenance: Provenance) -> Record:
+        """Build a layout item with its page coordinates and provenance."""
         return {
             "id": item_id,
             "type": kind,
@@ -168,6 +208,7 @@ class PageInspection:
         matrix: pdfium.PdfMatrix,
         clip: Box,
     ) -> bool:
+        """Record path geometry and paint when QGIS can represent them."""
         mode, stroke_on = c_int(), c_int()
         if not raw.FPDFPath_GetDrawMode(obj, byref(mode), byref(stroke_on)):
             self.unsupported(
@@ -191,24 +232,15 @@ class PageInspection:
         edges = straight_edges(commands)
         matches_box = same_clip_bounds(clipped, box)
         if not matches_box and not same_clip_bounds(clipped, intersection(box, self.paper)):
-            if fill is None or not is_rectangle(edges) or min(extent(clipped)[2:]) <= 0:
-                self.unsupported(index, "unsupported_clip", "Partly clipped path was omitted.")
+            if not self._report_rectangle_clip(index, clipped, edges, fill, stroke):
                 return False
-            if stroke is not None:
-                self.unsupported(index, "unsupported_clip_stroke", "Clipped stroke was omitted.")
-                stroke = None
-            self.diagnostic(
-                "rectangular_clip_applied",
-                "Intersected the filled rectangle with its PDF clip.",
-                self.provenance(index),
-                self.item_id(index),
-            )
+            stroke = None
             commands = rectangle_commands(clipped)
             box = clipped
             edges = straight_edges(commands)
             matches_box = True
         item.update(
-            type="line" if len(edges) == 1 and len(commands) == 2 else "path",
+            type="line" if len(edges) == 1 and len(commands) == LINE_COMMANDS else "path",
             box_mm=extent(clipped),
             path=commands,
         )
@@ -222,36 +254,62 @@ class PageInspection:
                 "even_odd" if mode.value == raw.FPDF_FILLMODE_ALTERNATE else "nonzero"
             )
         if stroke is not None:
-            width = c_float()
-            if raw.FPDFPageObj_GetStrokeWidth(obj, byref(width)):
-                scale_x, scale_y = hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d)
-                stroke["width_mm"] = width.value * scale_x * self.space.user_unit * MM_PER_PT
-                if abs(scale_x - scale_y) > 1e-5:
-                    self.unsupported(
-                        index, "nonuniform_stroke", "Stroke width uses local x-axis scale."
-                    )
             item["stroke"] = stroke
-            if raw.FPDFPageObj_GetDashCount(obj) > 0:
-                self.unsupported(index, "unsupported_dash", "Dashed stroke pattern was omitted.")
-            elif fill is None and matches_box:
-                self.edges.extend(
-                    edge for edge in edges if edge[0][0] == edge[1][0] or edge[0][1] == edge[1][1]
-                )
-        if matches_box and is_rectangle(edges):
-            width_mm, height_mm = extent(box)[2:]
-            kind = "swatch" if fill is not None and max(width_mm, height_mm) <= 20 else None
-            if fill is None and stroke is not None:
-                kind = "frame"
-            if kind:
-                item.update(type=kind, provenance=self.provenance(index, "inferred"))
-                target = str(item["id"])
-                self.diagnostic(
-                    f"inferred_{kind}",
-                    "Rectangle classification needs review.",
-                    self.provenance(index, "inferred"),
-                    target,
-                )
+            self._record_stroke(
+                obj, index, matrix, stroke, edges if fill is None and matches_box else ()
+            )
+        self._classify_rectangle(item, index, box, edges if matches_box else [])
         return True
+
+    def _report_rectangle_clip(self, index, clipped, edges, fill, stroke) -> bool:
+        if fill is None or not is_rectangle(edges) or min(extent(clipped)[2:]) <= 0:
+            self.unsupported(index, "unsupported_clip", "Partly clipped path was omitted.")
+            return False
+        if stroke is not None:
+            self.unsupported(index, "unsupported_clip_stroke", "Clipped stroke was omitted.")
+        self.diagnostic(
+            "rectangular_clip_applied",
+            "Intersected the filled rectangle with its PDF clip.",
+            self.provenance(index),
+            self.item_id(index),
+        )
+        return True
+
+    def _record_stroke(self, obj, index, matrix, stroke, edges) -> None:
+        width = c_float()
+        if raw.FPDFPageObj_GetStrokeWidth(obj, byref(width)):
+            scale_x, scale_y = hypot(matrix.a, matrix.b), hypot(matrix.c, matrix.d)
+            stroke["width_mm"] = width.value * scale_x * self.space.user_unit * MM_PER_PT
+            if abs(scale_x - scale_y) > STROKE_SCALE_TOLERANCE:
+                self.unsupported(
+                    index, "nonuniform_stroke", "Stroke width uses local x-axis scale."
+                )
+        if raw.FPDFPageObj_GetDashCount(obj) > 0:
+            self.unsupported(index, "unsupported_dash", "Dashed stroke pattern was omitted.")
+        else:
+            self.edges.extend(
+                edge for edge in edges if edge[0][0] == edge[1][0] or edge[0][1] == edge[1][1]
+            )
+
+    def _classify_rectangle(
+        self, item: Record, index: ObjectPath, box: Box, edges: list[Segment]
+    ) -> None:
+        if not is_rectangle(edges):
+            return
+        if "fill" in item and max(extent(box)[2:]) <= MAX_SWATCH_MM:
+            kind = "swatch"
+        elif "fill" not in item and "stroke" in item:
+            kind = "frame"
+        else:
+            return
+        provenance = self.provenance(index, "inferred")
+        item.update(type=kind, provenance=provenance)
+        self.diagnostic(
+            f"inferred_{kind}",
+            "Rectangle classification needs review.",
+            provenance,
+            str(item["id"]),
+        )
 
     def label(
         self,
@@ -261,6 +319,7 @@ class PageInspection:
         matrix: pdfium.PdfMatrix,
         parent: pdfium.PdfMatrix,
     ) -> bool:
+        """Record text content, placement, and available font traits."""
         mode = raw.FPDFTextObj_GetTextRenderMode(obj)
         if mode in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP):
             if mode == raw.FPDF_TEXTRENDERMODE_CLIP:
@@ -269,7 +328,7 @@ class PageInspection:
         if mode >= raw.FPDF_TEXTRENDERMODE_FILL_CLIP:
             self.unsupported(index, "unsupported_clip", "Text clipping operation was omitted.")
         text_bytes = raw.FPDFTextObj_GetText(obj, obj.textpage, None, 0)
-        if not 0 < text_bytes <= 2048:
+        if not 0 < text_bytes <= MAX_TEXT_BYTES:
             self.unsupported(
                 index, "unsupported_text", "Text is unreadable or exceeds the run limit."
             )
@@ -282,19 +341,7 @@ class PageInspection:
             literal = " "
             item["_space_only"] = True
         text: Record = {"literal": literal, "baseline_mm": self.space.point(matrix.e, matrix.f)}
-        font = raw.FPDFTextObj_GetFont(obj)
-        font_length = raw.FPDFFont_GetBaseFontName(font, None, 0) if font else 0
-        size = c_float()
-        # PDFium counts the trailing NUL even when there is no base font name.
-        if 1 < font_length <= 301:
-            name = create_string_buffer(font_length)
-            if raw.FPDFFont_GetBaseFontName(font, name, font_length):
-                text["font"] = name.value.decode("utf-8", errors="replace")
-                text.update(font_traits(font, text["font"]))
-        if raw.FPDFTextObj_GetFontSize(obj, byref(size)):
-            text["size_pt"] = size.value * hypot(matrix.c, matrix.d) * self.space.user_unit
-        if "font" not in text or "size_pt" not in text:
-            self.unsupported(index, "unsupported_font", "Source font name or size is unavailable.")
+        self._set_text_font(obj, index, matrix, text)
         item.update(
             type="label",
             text=text,
@@ -306,6 +353,26 @@ class PageInspection:
                 item["_text_quad_mm"] = [
                     self.space.point(*parent.on_point(*point)) for point in obj.get_quad_points()
                 ]
+        self._set_text_paint(obj, item, mode)
+        return "fill" in item or "stroke" in item
+
+    def _set_text_font(self, obj, index, matrix, text) -> None:
+        font = raw.FPDFTextObj_GetFont(obj)
+        font_length = raw.FPDFFont_GetBaseFontName(font, None, 0) if font else 0
+        size = c_float()
+        # PDFium counts the trailing NUL even when there is no base font name.
+        if 1 < font_length <= MAX_FONT_NAME_BYTES_WITH_NUL:
+            name = create_string_buffer(font_length)
+            if raw.FPDFFont_GetBaseFontName(font, name, font_length):
+                text["font"] = name.value.decode("utf-8", errors="replace")
+                text.update(font_traits(font, text["font"]))
+        if raw.FPDFTextObj_GetFontSize(obj, byref(size)):
+            text["size_pt"] = size.value * hypot(matrix.c, matrix.d) * self.space.user_unit
+        if "font" not in text or "size_pt" not in text:
+            self.unsupported(index, "unsupported_font", "Source font name or size is unavailable.")
+
+    @staticmethod
+    def _set_text_paint(obj, item, mode) -> None:
         for key, modes in (
             ("fill", (0, 2, 4, 6)),
             ("stroke", (1, 2, 5, 6)),
@@ -314,11 +381,11 @@ class PageInspection:
                 paint = color(obj, fill=key == "fill")
                 if paint is not None:
                     item[key] = paint
-        return "fill" in item or "stroke" in item
 
     def picture(
         self, obj: pdfium.PdfImage, item: Record, index: ObjectPath, matrix: pdfium.PdfMatrix
     ) -> bool:
+        """Record an image reference when its dimensions and clip are supported."""
         width, height = obj.get_px_size()
         length = raw.FPDFImageObj_GetImageDataRaw(obj, None, 0)
         if len(self.assets) >= MAX_ASSETS or length > MAX_IMAGE_BYTES:
@@ -346,16 +413,21 @@ class PageInspection:
         self,
         page: pdfium.PdfPage,
         text,
-        form=None,
-        prefix: ObjectPath = (),
-        parent: pdfium.PdfMatrix | None = None,
-        clip: Box | None = None,
-        roles: tuple[str, ...] = (),
+        form: _Form | None = None,
     ) -> None:
-        clip = self.paper if clip is None else clip
-        parent = pdfium.PdfMatrix() if parent is None else parent
+        """Visit the bounded sequence of page or form objects."""
+        prefix = () if form is None else form.index
+        clip = self.paper if form is None else form.clip
+        parent = pdfium.PdfMatrix() if form is None else form.transform
+        roles = () if form is None else form.roles
         for position, obj in enumerate(
-            page.get_objects(form=form, level=len(prefix), max_depth=1, textpage=text), 1
+            page.get_objects(
+                form=None if form is None else form.object,
+                level=len(prefix),
+                max_depth=1,
+                textpage=text,
+            ),
+            1,
         ):
             index = (*prefix, position)
             self.object_count += 1
@@ -376,7 +448,9 @@ class PageInspection:
                             index, "unsupported_form_depth", "Nested form was omitted."
                         )
                     else:
-                        self.objects(page, text, obj, index, matrix, object_clip, object_roles)
+                        self.objects(
+                            page, text, _Form(obj, index, matrix, object_clip, object_roles)
+                        )
                 else:
                     self.observe(obj, index, matrix, parent, object_clip, object_roles)
             except UnsupportedClip:
@@ -385,6 +459,7 @@ class PageInspection:
                 self.unsupported(index, "unreadable_object", "PDFium could not inspect the object.")
 
     def observe(self, obj, index, matrix, parent, clip, roles) -> None:
+        """Classify an object and record the result or a diagnostic."""
         left, bottom, right, top = obj.get_bounds()
         box = bbox(
             self.space.point(*parent.on_point(x, y))
@@ -432,6 +507,7 @@ class PageInspection:
             self.items.append(item)
 
     def add_cells(self) -> None:
+        """Add inferred rectangular cells to the page inventory."""
         if len(self.edges) > MAX_GRID_EDGES:
             self.diagnostic(
                 "cell_limit",
@@ -462,9 +538,9 @@ def inspect_page(
     number: int,
     window: range | None,
     *,
-    measure_ink: bool = True,
-    include_text_quads: bool = False,
+    options: InspectionOptions = InspectionOptions(),
 ) -> Record:
+    """Build a layout inventory for one PDF page."""
     space = PageSpace(page.get_bbox(), page.get_rotation(), float(metadata.user_unit))
     if not isfinite(space.user_unit) or space.user_unit <= 0 or min(page.get_size()) <= 0:
         raise ValueError("Invalid page size or UserUnit.")
@@ -473,7 +549,7 @@ def inspect_page(
         raise LimitExceeded
     with closing(page.get_textpage()) as text:
         inspection.objects(page, text)
-    if not include_text_quads:
+    if not options.include_text_quads:
         inspection.items = text_runs(inspection.items, glyphs_only=True)
         for z_order, item in enumerate(inspection.items):
             item["z_order"] = z_order
@@ -499,12 +575,12 @@ def inspect_page(
             diagnostics.append({**record, "target_id": target})
         elif window.start == 0 and record["target_id"] not in all_ids:
             omitted.append(record)
-    diagnostics.extend(omitted[:50])
-    if len(omitted) > 50:
+    diagnostics.extend(omitted[:MAX_OMITTED_DIAGNOSTICS])
+    if len(omitted) > MAX_OMITTED_DIAGNOSTICS:
         diagnostics.append(
             {
                 "code": "diagnostics_truncated",
-                "message": f"{len(omitted) - 50} diagnostics for other objects omitted.",
+                "message": f"{len(omitted) - MAX_OMITTED_DIAGNOSTICS} diagnostics for other objects omitted.",
                 "provenance": inspection.provenance(None, "unsupported"),
                 "target_id": inspection.id,
             }
@@ -531,7 +607,7 @@ def inspect_page(
                         "rotation_deg": space.rotation,
                         "user_unit": space.user_unit,
                     },
-                    **({"visible_ink_fraction": ink_fraction(page)} if measure_ink else {}),
+                    **({"visible_ink_fraction": ink_fraction(page)} if options.measure_ink else {}),
                     "items": items,
                 }
             ],

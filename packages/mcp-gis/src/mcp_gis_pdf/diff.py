@@ -16,19 +16,22 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 from pypdfium2 import raw
 
-from .convert import MAX_SOURCE_BYTES, ConversionError, read_limited
+from .convert import MAX_LAYOUT_PAGES, MAX_PAGE_MM, MAX_SOURCE_BYTES, ConversionError, read_limited
 from .geometry import MM_PER_PT
-from .inspect import MAX_CELLS, MAX_OBJECTS, LimitExceeded, inspect_page
+from .inspect import MAX_CELLS, MAX_OBJECTS, InspectionOptions, LimitExceeded, inspect_page
 from .render import MAX_PIXELS, render_qpt
 from .vector_diff import compare_vectors
 
+INK_THRESHOLD = 235
+
 
 def open_page(stack: ExitStack, path: Path, number: int) -> tuple:
+    """Open a numbered page and retain its resources on the exit stack."""
     data = read_limited(path, MAX_SOURCE_BYTES)
     if b"%PDF-" not in data[:1024]:
         raise ConversionError("cannot_open_pdf")
     pdf = stack.enter_context(pdfium.PdfDocument(data))
-    if len(pdf) > 32:
+    if len(pdf) > MAX_LAYOUT_PAGES:
         raise LimitExceeded
     if number > len(pdf):
         raise ConversionError("invalid_input")
@@ -37,12 +40,13 @@ def open_page(stack: ExitStack, path: Path, number: int) -> tuple:
     metadata = PdfReader(BytesIO(data), strict=False).pages[number - 1]
     unit = float(metadata.user_unit)
     size = [coordinate * MM_PER_PT * unit for coordinate in page.get_size()]
-    if not all(0 < bound <= 5000 for bound in size):
+    if not all(0 < bound <= MAX_PAGE_MM for bound in size):
         raise LimitExceeded
     return page, metadata, size, sha256(data).hexdigest()
 
 
 def raster(page, metadata, dpi: int, size_px: tuple[int, int]) -> Image.Image:
+    """Rasterize a PDF page on the comparison grid."""
     scale = dpi / 72 * float(metadata.user_unit)
     width, height = size_px
     # PDFium composes this scale with its display matrix for the CropBox and page rotation.
@@ -57,6 +61,7 @@ def raster(page, metadata, dpi: int, size_px: tuple[int, int]) -> Image.Image:
 
 
 def pixel_box(box, dpi: int, size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """Convert a millimetre rectangle to pixel bounds on the page."""
     x, y, w, h = box
     return tuple(
         max(0, min(limit, math.ceil(mm * dpi / 25.4 - 0.5)))
@@ -65,6 +70,7 @@ def pixel_box(box, dpi: int, size: tuple[int, int]) -> tuple[int, int, int, int]
 
 
 def pixel_stats(delta, ink, mask, threshold: int) -> dict:
+    """Summarize pixel differences inside the supplied mask."""
     hist = delta.histogram(mask=mask)
     count = sum(hist)
     ink_hist = delta.histogram(mask=ImageChops.multiply(ink, mask))
@@ -85,20 +91,23 @@ def pixel_stats(delta, ink, mask, threshold: int) -> dict:
 
 
 def channel_extreme(image, combine):
+    """Combine the RGB channels using the supplied channel operation."""
     red, green, blue = image.split()
     return combine(combine(red, green), blue)
 
 
-def compare_pixels(reference, candidate, dpi, threshold, regions, excludes, bundle) -> dict:
+def compare_pixels(reference, candidate, job: dict, bundle: Path | None) -> dict:
+    """Compare page pixels for the included regions and write an overlay."""
+    dpi, threshold = job["dpi"], job["threshold"]
     delta = channel_extreme(ImageChops.difference(reference, candidate), ImageChops.lighter)
     ink = channel_extreme(ImageChops.darker(reference, candidate), ImageChops.darker)
-    ink = ink.point([255 if value < 235 else 0 for value in range(256)])
+    ink = ink.point([255 if value < INK_THRESHOLD else 0 for value in range(256)])
     mask = Image.new("L", reference.size, 255)
-    for box in excludes:
+    for box in job["exclude_mm"]:
         mask.paste(0, pixel_box(box, dpi, reference.size))
     page = pixel_stats(delta, ink, mask, threshold)
     results = []
-    for region in regions:
+    for region in job["regions"]:
         box = pixel_box(region["box_mm"], dpi, reference.size)
         stats = pixel_stats(delta.crop(box), ink.crop(box), mask.crop(box), threshold)
         results.append({"id": region["id"], **stats})
@@ -113,20 +122,21 @@ def compare_pixels(reference, candidate, dpi, threshold, regions, excludes, bund
 
 
 def inventory(page, metadata, number, digest) -> tuple[dict, list[dict]]:
+    """Collect a page inventory and its vector items."""
     layout = inspect_page(
         page,
         metadata,
         {"sha256": digest},
         number,
         range(MAX_OBJECTS + MAX_CELLS),
-        measure_ink=False,
-        include_text_quads=True,
+        options=InspectionOptions(measure_ink=False, include_text_quads=True),
     )["layout"]
     (result,) = layout["pages"]
     return result, layout["diagnostics"]
 
 
 def diff(request_path: Path) -> dict:
+    """Compare the reference and candidate layout pages."""
     job = json.loads(request_path.read_text(encoding="utf-8"))
     dpi = job["dpi"]
     source = Path(job["candidate"])
@@ -162,10 +172,7 @@ def diff(request_path: Path) -> dict:
         pixel = compare_pixels(
             raster(*ref[:2], dpi, size_px),
             raster(*cand[:2], dpi, size_px),
-            dpi,
-            job["threshold"],
-            job["regions"],
-            job["exclude_mm"],
+            job,
             bundle,
         )
 
@@ -180,8 +187,7 @@ def diff(request_path: Path) -> dict:
         job["regions"],
         job["exclude_mm"],
         common,
-        clipped(ref_diagnostics),
-        clipped(cand_diagnostics),
+        (clipped(ref_diagnostics), clipped(cand_diagnostics)),
     )
     vector["reference_diagnostic_count"] = len(ref_diagnostics)
     vector["candidate_diagnostic_count"] = len(cand_diagnostics)
@@ -220,6 +226,7 @@ def diff(request_path: Path) -> dict:
 
 
 def main() -> None:
+    """Run page comparison with worker resource limits."""
     resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
     resource.setrlimit(resource.RLIMIT_CPU, (12, 14))
     try:
@@ -232,7 +239,7 @@ def main() -> None:
         report = {"error": "qgis_worker_unavailable"}
     except (PyPdfError, pdfium.PdfiumError, ValueError, OverflowError, RecursionError, OSError):
         report = {"error": "cannot_open_pdf"}
-    print(json.dumps(report, allow_nan=False, separators=(",", ":")))
+    sys.stdout.write(json.dumps(report, allow_nan=False, separators=(",", ":")) + "\n")
 
 
 if __name__ == "__main__":

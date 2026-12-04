@@ -70,10 +70,12 @@ def geometries(path: Path) -> dict:
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert db.execute("PRAGMA application_id").fetchone() == (0x47504B47,)
-        return {
-            table: db.execute(f"SELECT layer, geom FROM {table} ORDER BY fid").fetchall()
-            for table in ("points", "lines", "polygons")
+        queries = {
+            "points": "SELECT layer, geom FROM points ORDER BY fid",
+            "lines": "SELECT layer, geom FROM lines ORDER BY fid",
+            "polygons": "SELECT layer, geom FROM polygons ORDER BY fid",
         }
+        return {table: db.execute(query).fetchall() for table, query in queries.items()}
 
 
 def test_xyz_round_trip(commands, tmp_path):
@@ -292,7 +294,9 @@ def test_dxf_layer_filter_and_projected_crs(commands, tmp_path, epsg):
         ("mcp-gis", "gis_gpkg_to_dxf", "dataset_path", "dxf", "cannot_open_gis"),
     ],
 )
-def test_conversion_refusals(commands, tmp_path, server, tool, path_key, extension, invalid_code):
+def test_conversion_refusals(
+    commands, tmp_path, *, server, tool, path_key, extension, invalid_code
+):
     root = tmp_path / "workspace"
     root.mkdir()
     outside = tmp_path / "outside"

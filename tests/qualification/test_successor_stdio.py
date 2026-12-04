@@ -82,8 +82,8 @@ def test_invalid_workspace_refused(commands, server, configure_workspace, tmp_pa
         not_a_directory = tmp_path / "workspace-file"
         not_a_directory.touch()
         env[WORKSPACE_ROOT_ENV] = str(not_a_directory)
-    result = subprocess.run(
-        commands[server], env=env, input="", capture_output=True, text=True, timeout=30
+    result = subprocess.run(  # noqa: S603 - commands fixture supplies the built server
+        commands[server], env=env, input="", capture_output=True, text=True, timeout=30, check=False
     )
     assert result.returncode == 2, result.stderr
     assert result.stdout == ""
@@ -106,27 +106,7 @@ def test_registry_summary_and_path_errors(commands, fixtures, server, prefix, pa
                     assert tool.name.startswith(prefix)
 
             data = await _ok(client, summary_tool, **{path_key: input_name})
-            match server:
-                case "mcp-ifc":
-                    assert data["total_products"] == 4
-                    assert {row["ifc_class"]: row["count"] for row in data["class_counts"]} == {
-                        "IfcDoor": 1,
-                        "IfcSite": 1,
-                        "IfcWall": 2,
-                    }
-                case "mcp-dxf":
-                    assert (data["total_entities"], data["total_layers"]) == (2, 1)
-                case "mcp-gis":
-                    assert data["layer_count"] == 1
-                    assert data["layers"][0]["feature_count"] == 1
-                case "mcp-hdm":
-                    assert (data["node_count"], data["element_count"]) == (4, 2)
-                case "mcp-mesh":
-                    assert (data["vertex_count"], data["triangle_count"], data["part_count"]) == (
-                        4,
-                        2,
-                        1,
-                    )
+            _assert_summary(server, data)
 
             outside = fixtures.parent / input_name
             outside.write_bytes((fixtures / input_name).read_bytes())
@@ -146,6 +126,26 @@ def test_registry_summary_and_path_errors(commands, fixtures, server, prefix, pa
                 await _error(client, summary_tool, "unsupported_format", **{path_key: unsupported})
 
     asyncio.run(run())
+
+
+def _assert_summary(server, data):
+    match server:
+        case "mcp-ifc":
+            assert data["total_products"] == 4
+            assert {row["ifc_class"]: row["count"] for row in data["class_counts"]} == {
+                "IfcDoor": 1,
+                "IfcSite": 1,
+                "IfcWall": 2,
+            }
+        case "mcp-dxf":
+            assert (data["total_entities"], data["total_layers"]) == (2, 1)
+        case "mcp-gis":
+            assert data["layer_count"] == 1
+            assert data["layers"][0]["feature_count"] == 1
+        case "mcp-hdm":
+            assert (data["node_count"], data["element_count"]) == (4, 2)
+        case "mcp-mesh":
+            assert (data["vertex_count"], data["triangle_count"], data["part_count"]) == (4, 2, 1)
 
 
 def test_dxf_slice_round_trip(commands, fixtures):

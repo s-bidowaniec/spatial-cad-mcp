@@ -165,7 +165,7 @@ def test_renderer_qml(commands, tmp_path, monkeypatch):
     ]
     assert set(paths) == set(manifest_path.parent.glob("styles/*.qml"))
     assert all(str(tmp_path) not in path.read_text(encoding="utf-8") for path in paths)
-    subprocess.run(
+    subprocess.run(  # noqa: S603 - configured Python and local qualification probe
         [
             QGIS_PYTHON,
             "-I",

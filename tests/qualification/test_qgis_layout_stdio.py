@@ -8,16 +8,16 @@ import os
 import shutil
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
 
 import pytest
+from defusedxml.ElementTree import parse
 from pypdfium2 import PdfDocument
+from reportlab.pdfgen.canvas import Canvas
 
 from .test_pdf_layout_stdio import MM
 from .test_pdf_layout_stdio import TOOL as INSPECT
-from .test_pdf_layout_stdio import pdf_layout as pdf_layout
 from .test_stdio import call, connect
 
 TOOL = "gis_convert_template"
@@ -28,10 +28,11 @@ OFFSCREEN = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
 def qgis_available() -> bool:
     try:
         return (
-            subprocess.run(
+            subprocess.run(  # noqa: S603 - configured Python and fixed import probe
                 [QGIS_PYTHON, "-I", "-c", "from qgis.core import QgsPrintLayout"],
                 env=OFFSCREEN,
                 capture_output=True,
+                check=False,
                 timeout=10,
             ).returncode
             == 0
@@ -41,7 +42,7 @@ def qgis_available() -> bool:
 
 
 def check_xml(qpt: Path, page: dict, family: str) -> bytes:
-    root = ET.parse(qpt).getroot()
+    root = parse(qpt).getroot()
     items = {item.attrib["id"]: item for item in root.iter("LayoutItem") if item.get("id")}
     assert {item["id"] for item in page["items"]} <= items.keys()
     label = next(items[item["id"]] for item in page["items"] if item["type"] == "label")
@@ -59,12 +60,40 @@ def check_xml(qpt: Path, page: dict, family: str) -> bytes:
 
 def check_reload(qpt: Path, ids: dict[str, str]) -> None:
     probe = Path(__file__).with_name("qgis_layout_probe.py")
-    subprocess.run(
+    subprocess.run(  # noqa: S603 - configured Python and local qualification probe
         [QGIS_PYTHON, "-I", str(probe), str(qpt), json.dumps(ids)],
         env=OFFSCREEN,
         check=True,
         timeout=30,
     )
+
+
+def _assert_preview(moved):
+    with PdfDocument(moved / "preview.pdf") as document, closing(document[0]) as rendered:
+        bitmap = rendered.render(scale=1)
+        pixels = bitmap.to_pil().convert("RGB")
+        for position, expected in {
+            (290, 190): (40, 100, 160),
+            (205, 206): (255, 0, 0),
+            (225, 206): (0, 0, 255),
+            (100, 175): (255, 255, 255),
+        }.items():
+            assert pixels.getpixel(position) == pytest.approx(expected, abs=2)
+        assert max(pixels.getpixel((100, 190))) < 180
+        assert pixels.crop((170, 115, 181, 149)).getextrema()[0][0] < 128
+
+
+async def _assert_fallback(gis, tmp_path, args, layout, label):
+    label["text"]["font"] = "Missing Synthetic Family 9c8397"
+    layout["sources"][0]["path"] = "missing.pdf"
+    (tmp_path / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+    fallback = await call(gis, TOOL, {**args, "font_substitutions": {}})
+    info = json.loads((tmp_path / fallback["manifest_path"]).read_text(encoding="utf-8"))
+    assert any(row["code"] == "font_missing" for row in info["diagnostics"])
+    assert any(row["code"] == "asset_unavailable" for row in info["diagnostics"])
+    assert any(row["code"] == "picture_placeholder" for row in info["diagnostics"])
+    assert all({"code", "message", "provenance"} <= row.keys() for row in info["diagnostics"])
+    await call(gis, TOOL, args, "output_exists")
 
 
 def test_convert_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
@@ -116,31 +145,9 @@ def test_convert_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             shutil.move(qpt.parent, moved)
             ids = {item["type"]: item["id"] for item in page["items"]}
             check_reload(moved / qpt.name, ids)
-            with PdfDocument(moved / "preview.pdf") as document, closing(document[0]) as rendered:
-                bitmap = rendered.render(scale=1)
-                pixels = bitmap.to_pil().convert("RGB")
-                for position, expected in {
-                    (290, 190): (40, 100, 160),
-                    (205, 206): (255, 0, 0),
-                    (225, 206): (0, 0, 255),
-                    (100, 175): (255, 255, 255),
-                }.items():
-                    assert pixels.getpixel(position) == pytest.approx(expected, abs=2)
-                assert max(pixels.getpixel((100, 190))) < 180
-                assert pixels.crop((170, 115, 181, 149)).getextrema()[0][0] < 128
+            _assert_preview(moved)
 
-            label["text"]["font"] = "Missing Synthetic Family 9c8397"
-            layout["sources"][0]["path"] = "missing.pdf"
-            (tmp_path / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
-            fallback = await call(gis, TOOL, {**args, "font_substitutions": {}})
-            info = json.loads((tmp_path / fallback["manifest_path"]).read_text(encoding="utf-8"))
-            assert any(row["code"] == "font_missing" for row in info["diagnostics"])
-            assert any(row["code"] == "asset_unavailable" for row in info["diagnostics"])
-            assert any(row["code"] == "picture_placeholder" for row in info["diagnostics"])
-            assert all(
-                {"code", "message", "provenance"} <= row.keys() for row in info["diagnostics"]
-            )
-            await call(gis, TOOL, args, "output_exists")
+            await _assert_fallback(gis, tmp_path, args, layout, label)
 
     asyncio.run(verify())
 
@@ -185,8 +192,6 @@ def test_conversion_rejects_indirect_asset_escape(commands, tmp_path, pdf_layout
 
 
 def test_convert_filled_compound_path(commands, tmp_path, monkeypatch):
-    from reportlab.pdfgen.canvas import Canvas
-
     if not qgis_available():
         pytest.skip("System PyQGIS is unavailable")
     monkeypatch.setenv("MCP_CAD_PDF_PYTHON", sys.executable)
@@ -207,7 +212,7 @@ def test_convert_filled_compound_path(commands, tmp_path, monkeypatch):
             report = await call(
                 gis, TOOL, {"layout_path": "layout.json", "output_name": "compound"}
             )
-            root = ET.parse(tmp_path / report["qpt_path"]).getroot()
+            root = parse(tmp_path / report["qpt_path"]).getroot()
             assert root.find(f'.//LayoutItem[@id="{item["id"]}"]') is not None
             comparison = await call(
                 gis,

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from mcp_ifc import tools
+from mcp_ifc import server, tools
 from mcp_ifc.model_cache import _cache
 
 
@@ -165,8 +165,6 @@ class TestIfcValidateRequiredProps:
 
 class TestServerRegistration:
     def test_all_tools_registered_with_agent_friendly_names(self) -> None:
-        from mcp_ifc import server
-
         assert server.mcp.name == "mcp-ifc"
         registered = asyncio.run(server.mcp.list_tools())
         names = {tool.name for tool in registered}

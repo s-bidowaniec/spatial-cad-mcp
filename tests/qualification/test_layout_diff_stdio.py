@@ -9,7 +9,6 @@ from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
 from .test_pdf_layout_stdio import MM
-from .test_pdf_layout_stdio import pdf_layout as pdf_layout
 from .test_qgis_layout_stdio import INSPECT, QGIS_PYTHON, qgis_available
 from .test_qgis_layout_stdio import TOOL as CONVERT
 from .test_stdio import call, connect

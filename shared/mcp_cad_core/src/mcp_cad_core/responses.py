@@ -68,6 +68,7 @@ def ok(data: dict[str, Any], meta: dict[str, Any] | None = None) -> dict[str, An
     Args:
         data: Tool payload. Keep it compact and agent-friendly.
         meta: Optional execution metadata (pagination, timings, ...).
+
     """
     return {"ok": True, "data": data, "meta": meta or {}}
 
@@ -86,6 +87,7 @@ def error(
         meta: Optional execution metadata.
         **fields: Optional extra fields merged into the error object
             (``details``, ``retryable: bool``, ``hints: list[str]``).
+
     """
     err: dict[str, Any] = {"code": code, "message": message}
     if "details" in fields:
@@ -111,7 +113,7 @@ def _error_from_exception(exc: BaseException) -> dict[str, Any]:
 
 
 def safe_tool(func: F) -> F:
-    """Decorator that guarantees a tool always returns a response envelope.
+    """Wrap a tool so it always returns a response envelope.
 
     Catches :class:`ToolError` and :class:`SandboxError` as deterministic
     failures; any other exception is logged (stderr) and returned as

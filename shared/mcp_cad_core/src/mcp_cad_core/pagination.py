@@ -35,10 +35,12 @@ class Page:
 
     @property
     def has_more(self) -> bool:
+        """Return whether more results follow this page."""
         return self.offset + len(self.items) < self.total
 
     @property
     def next_offset(self) -> int | None:
+        """Return the next page offset when more results are available."""
         return self.offset + self.limit if self.has_more else None
 
     def meta(self) -> dict[str, Any]:

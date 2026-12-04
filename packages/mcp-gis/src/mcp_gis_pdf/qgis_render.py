@@ -19,6 +19,7 @@ except ImportError:
 
 
 def main() -> int:
+    """Load a staged QGIS layout and export its PDF under a size limit."""
     resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024**2, 32 * 1024**2))
     job = Path(sys.argv[1])
     app = QgsApplication([], False)
