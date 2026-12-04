@@ -2,11 +2,12 @@
 
 import asyncio
 import hashlib
+import json
 import sys
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from jsonschema import Draft202012Validator
 from pypdf import PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -16,7 +17,6 @@ from pypdf.generic import (
     NameObject,
     NumberObject,
 )
-from reportlab.pdfgen.canvas import Canvas
 
 from .test_stdio import call, connect
 
@@ -25,42 +25,42 @@ MM = 25.4 / 72
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture
-def pdf_layout(tmp_path):
-    png = tmp_path / "patch.png"
-    Image.new("RGB", (4, 3), (40, 100, 160)).save(png)
-    source = tmp_path / "layout.pdf"
-    pdf = Canvas(str(source), pagesize=(360, 240), invariant=True)
-    pdf.setLineWidth(0.8)
-    pdf.rect(20, 20, 120, 60)
-    pdf.line(20, 50, 140, 50)
-    pdf.line(80, 20, 80, 80)
-    for x, color in [(200, (1, 0, 0)), (220, (0, 0, 1))]:
-        pdf.setFillColorRGB(*color)
-        pdf.rect(x, 30, 12, 8, stroke=0, fill=1)
-    pdf.setFillColorRGB(0, 0, 0)
-    pdf.saveState()
-    pdf.translate(180, 90)
-    pdf.rotate(90)
-    pdf.drawString(0, 0, "Sample")
-    pdf.restoreState()
-    pdf.drawImage(str(png), 280, 40, width=20, height=15)
-    pdf.beginForm("test-form")
-    pdf.circle(310, 120, 10)
-    pdf.endForm()
-    pdf.doForm("test-form")
-    pdf.linkURL("https://example.invalid/", (0, 0, 12, 12))
-    pdf.showPage()
-    pdf.setPageRotation(90)
-    pdf.setCropBox((20, 30, 220, 330))
-    pdf.line(40, 50, 100, 50)
-    pdf.line(0, 0, 10, 0)
-    pdf.showPage()
-    pdf.setPageRotation(0)
-    pdf.setCropBox((0, 0, 360, 240))
-    pdf.showPage()
-    pdf.save()
-    return source
+def _assert_page_contents(page, layout, source):
+    assert page["size_mm"] == pytest.approx([360 * MM, 240 * MM])
+    assert page["origin"] == "top_left"
+    assert 0 < page["visible_ink_fraction"] < 1
+    items = page["items"]
+    assert len({item["id"] for item in items}) == len(items)
+    assert all(item["provenance"]["source_id"] == source["id"] for item in items)
+    assert [item["z_order"] for item in items] == sorted(i["z_order"] for i in items)
+    (frame,) = [item for item in items if item["type"] == "frame"]
+    assert frame["stroke"]["width_mm"] == pytest.approx(0.8 * MM)
+    cells = [item for item in items if item["type"] == "cell"]
+    assert len(cells) == 4
+    assert cells[0]["box_mm"] == pytest.approx([20 * MM, 160 * MM, 60 * MM, 30 * MM])
+    assert cells[0]["provenance"]["status"] == "inferred"
+    (label,) = [item for item in items if item["type"] == "label"]
+    assert label["text"]["literal"] == "Sample"
+    assert label["text"]["baseline_mm"] == pytest.approx([180 * MM, 150 * MM])
+    assert label["rotation_deg"] == pytest.approx(-90)
+    assert label["text"]["size_pt"] == pytest.approx(12)
+    assert label["text"]["font"]
+    assert [i["fill"]["components"] for i in items if i["type"] == "swatch"] == [
+        [1, 0, 0],
+        [0, 0, 1],
+    ]
+    (asset,) = layout["assets"]
+    (picture,) = [item for item in items if item["type"] == "picture"]
+    assert picture["asset_id"] == asset["id"]
+    assert picture["box_mm"] == pytest.approx([280 * MM, 185 * MM, 20 * MM, 15 * MM])
+    assert len(asset["sha256"]) == 64
+    assert any(d["code"] == "unsupported_annotation" for d in layout["diagnostics"])
+    (form_path,) = [item for item in items if "object_path" in item["provenance"]["locator"]]
+    assert form_path["type"] == "path"
+    assert form_path["box_mm"] == pytest.approx([300 * MM, 110 * MM, 20 * MM, 20 * MM])
+    assert form_path["provenance"]["locator"]["object_path"] == [8, 1]
+    assert sum(command["op"] == "C" for command in form_path["path"]) == 4
+    assert any(d["code"] == "inferred_cell" for d in layout["diagnostics"])
 
 
 def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
@@ -73,10 +73,6 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             data = await call(gis, TOOL, args)
             assert data == await call(gis, TOOL, args)
             layout = data["layout"]
-            import json
-
-            from jsonschema import Draft202012Validator
-
             schema = json.loads((ROOT / "schemas/layout-template.v1.schema.json").read_text())
             Draft202012Validator.check_schema(schema)
             Draft202012Validator(schema).validate(layout)
@@ -85,43 +81,8 @@ def test_inspect_generated_pdf(commands, tmp_path, pdf_layout, monkeypatch):
             assert source["sha256"] == hashlib.sha256(pdf_layout.read_bytes()).hexdigest()
             assert source["path"] == pdf_layout.name
             (page,) = layout["pages"]
-            assert page["size_mm"] == pytest.approx([360 * MM, 240 * MM])
-            assert page["origin"] == "top_left"
-            assert 0 < page["visible_ink_fraction"] < 1
+            _assert_page_contents(page, layout, source)
             items = page["items"]
-            assert len({item["id"] for item in items}) == len(items)
-            assert all(item["provenance"]["source_id"] == source["id"] for item in items)
-            assert [item["z_order"] for item in items] == sorted(i["z_order"] for i in items)
-            (frame,) = [item for item in items if item["type"] == "frame"]
-            assert frame["stroke"]["width_mm"] == pytest.approx(0.8 * MM)
-            cells = [item for item in items if item["type"] == "cell"]
-            assert len(cells) == 4
-            assert cells[0]["box_mm"] == pytest.approx([20 * MM, 160 * MM, 60 * MM, 30 * MM])
-            assert cells[0]["provenance"]["status"] == "inferred"
-            (label,) = [item for item in items if item["type"] == "label"]
-            assert label["text"]["literal"] == "Sample"
-            assert label["text"]["baseline_mm"] == pytest.approx([180 * MM, 150 * MM])
-            assert label["rotation_deg"] == pytest.approx(-90)
-            assert label["text"]["size_pt"] == pytest.approx(12)
-            assert label["text"]["font"]
-            assert [i["fill"]["components"] for i in items if i["type"] == "swatch"] == [
-                [1, 0, 0],
-                [0, 0, 1],
-            ]
-            (asset,) = layout["assets"]
-            (picture,) = [item for item in items if item["type"] == "picture"]
-            assert picture["asset_id"] == asset["id"]
-            assert picture["box_mm"] == pytest.approx([280 * MM, 185 * MM, 20 * MM, 15 * MM])
-            assert len(asset["sha256"]) == 64
-            assert any(d["code"] == "unsupported_annotation" for d in layout["diagnostics"])
-            (form_path,) = [
-                item for item in items if "object_path" in item["provenance"]["locator"]
-            ]
-            assert form_path["type"] == "path"
-            assert form_path["box_mm"] == pytest.approx([300 * MM, 110 * MM, 20 * MM, 20 * MM])
-            assert form_path["provenance"]["locator"]["object_path"] == [8, 1]
-            assert sum(command["op"] == "C" for command in form_path["path"]) == 4
-            assert any(d["code"] == "inferred_cell" for d in layout["diagnostics"])
 
             subset = await call(gis, TOOL, {**args, "limit": 1, "offset": 1})
             assert subset["layout"]["pages"][0]["items"] == items[1:2]

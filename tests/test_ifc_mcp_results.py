@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
+from conftest import make_ifc_model
 from mcp_ifc.server import mcp
 
 
@@ -47,15 +49,11 @@ def test_path_traversal_sets_is_error(workspace: Path) -> None:
 
 def test_text_content_equals_structured_content(workspace: Path) -> None:
     """Parsed text content and structuredContent are the same JSON document."""
-    import json
-
     result = _call("ifc_summary", {"ifc_path": "missing.ifc"})
     assert json.loads(result.content[0].text) == result.structuredContent
 
 
 def test_success_result_is_not_error(workspace: Path) -> None:
-    from conftest import make_ifc_model
-
     make_ifc_model().write(str(workspace / "model.ifc"))
     result = _call("ifc_summary", {"ifc_path": "model.ifc"})
     assert not result.isError

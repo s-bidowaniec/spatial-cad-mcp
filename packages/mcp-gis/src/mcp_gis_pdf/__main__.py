@@ -16,12 +16,13 @@ from .pdf_source import MAX_PDF_BYTES, MissingPage, inspect_pdf  # noqa: E402
 
 
 def main() -> int:
+    """Run paged PDF inspection and write its JSON response."""
     path, page_arg, limit_arg, offset_arg = sys.argv[1:]
     page_number, limit, offset = map(int, (page_arg, limit_arg, offset_arg))
     try:
         data = sys.stdin.buffer.read(MAX_PDF_BYTES + 1)
         report = inspect_pdf(data, path, page_number, range(offset, offset + limit))
-        print(json.dumps(report, allow_nan=False, separators=(",", ":")))
+        sys.stdout.write(json.dumps(report, allow_nan=False, separators=(",", ":")) + "\n")
     except MissingPage:
         return 4
     except (LimitExceeded, MemoryError):

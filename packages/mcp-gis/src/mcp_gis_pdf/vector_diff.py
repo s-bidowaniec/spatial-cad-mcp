@@ -9,46 +9,59 @@ from shapely import MultiLineString, Point, STRtree, box, hausdorff_distance
 
 from .geometry import straight_edges
 
+ANGLE_TOLERANCE_DEG = 0.01
+BASELINE_TOLERANCE_MM = 0.08
+MAX_TEXT_RUN_CHARS = 1024
+
 MATCH_MM = 3
 GEOMETRY_TOLERANCE_MM = 0.01
 
 
 def center(item):
+    """Return the center of the item's page bounds."""
     x, y, w, h = item["box_mm"]
     return x + w / 2, y + h / 2
 
 
 def contains(rect, point):
+    """Check whether a point is within a page rectangle."""
     x, y, w, h = rect
     return x <= point[0] < x + w and y <= point[1] < y + h
 
 
 def anchor(item):
+    """Return the text baseline or the center used for candidate matching."""
     return item.get("text", {}).get("baseline_mm", center(item))
 
 
 def family(item):
+    """Group line-like vector types for matching."""
     return "rule" if item["type"] in {"frame", "line", "path"} else item["type"]
 
 
 def literal(item):
+    """Read a label's literal text when available."""
     return item.get("text", {}).get("literal")
 
 
 def corners(item):
+    """Return the item's bounding coordinates."""
     x, y, w, h = item["box_mm"]
     return x, y, x + w, y + h
 
 
 def bounds_distance(reference, candidate):
+    """Return the largest displacement of corresponding bounds."""
     return max(abs(a - b) for a, b in zip(corners(reference), corners(candidate), strict=True))
 
 
 def angle_distance(reference, candidate, period=360):
+    """Measure the shortest angular distance on the supplied period."""
     return abs((candidate - reference + period / 2) % period - period / 2)
 
 
 def orientation(item):
+    """Return the item orientation used in comparisons."""
     if item["type"] == "line":
         (((x1, y1), (x2, y2)),) = straight_edges(item["path"])
         return degrees(atan2(y2 - y1, x2 - x1))
@@ -56,6 +69,7 @@ def orientation(item):
 
 
 def pairing_score(reference, candidate, distance):
+    """Rank candidate pairs using the available geometry and text evidence."""
     if reference["type"] == "label":
         return distance
     bounds = bounds_distance(reference, candidate)
@@ -69,6 +83,7 @@ def pairing_score(reference, candidate, distance):
 
 
 def projected_bounds(record, direction):
+    """Project text bounds onto the supplied comparison direction."""
     points = record.get("_text_quad_mm")
     if points is None:
         x1, y1, x2, y2 = corners(record)
@@ -106,19 +121,19 @@ def text_runs(items, *, glyphs_only=False):
             and previous.get("layer_roles") == item.get("layer_roles")
             and a.get("weight") == b.get("weight")
             and a.get("italic") == b.get("italic")
-            and angle_distance(previous["rotation_deg"], item["rotation_deg"]) < 0.01
+            and angle_distance(previous["rotation_deg"], item["rotation_deg"]) < ANGLE_TOLERANCE_DEG
         )
-        if not same_style or abs(across) > 0.08 or not em_mm:
+        if not same_style or abs(across) > BASELINE_TOLERANCE_MM or not em_mm:
             runs.append(item)
             continue
 
-        if glyphs_only and len(a["literal"]) + len(b["literal"]) > 1024:
+        if glyphs_only and len(a["literal"]) + len(b["literal"]) > MAX_TEXT_RUN_CHARS:
             runs.append(item)
             continue
         start, end = projected_bounds(prior, direction)
         next_start, _ = projected_bounds(item, direction)
         gap = next_start - end
-        if next_start < start - 0.08 or not -0.5 * em_mm <= gap <= 0.48 * em_mm:
+        if next_start < start - BASELINE_TOLERANCE_MM or not -0.5 * em_mm <= gap <= 0.48 * em_mm:
             runs.append(item)
             continue
         x1, y1, x2, y2 = corners(previous)
@@ -144,12 +159,14 @@ def text_runs(items, *, glyphs_only=False):
 
 
 def clip_flags(item, clipped):
+    """Report whether the item has clip evidence."""
     return item["id"] in clipped or any(
         item_id in clipped for item_id in item.get("source_item_ids", ())
     )
 
 
 def changes(reference, candidate, ref_clipped, cand_clipped):
+    """Describe geometric or style differences between paired items."""
     bounds = bounds_distance(reference, candidate)
     delta = {"bounds_delta_mm": bounds} if bounds > GEOMETRY_TOLERANCE_MM else {}
     if family(reference) in {"cell", "rule"}:
@@ -175,6 +192,14 @@ def changes(reference, candidate, ref_clipped, cand_clipped):
             delta["baseline_delta_mm"] = error
         if ref_clipped != cand_clipped:
             delta.update(reference_clipped=ref_clipped, candidate_clipped=cand_clipped)
+    _paint_changes(reference, candidate, delta)
+    rotation_error = angle_distance(reference["rotation_deg"], candidate["rotation_deg"])
+    if rotation_error > ANGLE_TOLERANCE_DEG:
+        delta["rotation_delta_deg"] = rotation_error
+    return delta
+
+
+def _paint_changes(reference, candidate, delta):
     if reference.get("fill") != candidate.get("fill"):
         delta.update(
             fill_changed=True,
@@ -191,50 +216,10 @@ def changes(reference, candidate, ref_clipped, cand_clipped):
     ):
         delta["stroke_changed"] = True
         delta["stroke_width_delta_mm"] = width_b - width_a
-    rotation_error = angle_distance(reference["rotation_deg"], candidate["rotation_deg"])
-    if rotation_error > 0.01:
-        delta["rotation_delta_deg"] = rotation_error
-    return delta
 
 
-def compare_vectors(
-    reference, candidate, regions, excludes, common, ref_clipped=(), cand_clipped=()
-):
-    def included(item):
-        x1, y1, x2, y2 = corners(item)
-        return (
-            x1 <= common[0]
-            and y1 <= common[1]
-            and x2 >= 0
-            and y2 >= 0
-            and not any(x < x1 <= x2 < x + w and y < y1 <= y2 < y + h for x, y, w, h in excludes)
-        )
-
-    def region_ids(item):
-        return [r["id"] for r in regions if contains(r["box_mm"], center(item))]
-
-    reference, candidate = text_runs(reference), text_runs(candidate)
-    all_ref, all_cand = len(reference), len(candidate)
-    reference = list(filter(included, reference))
-    candidate = list(filter(included, candidate))
-    used_ref, used_cand = set(), set()
-
-    def signature(item):
-        keys = ("type", "box_mm", "rotation_deg", "text", "path", "fill", "stroke", "fill_rule")
-        return tuple(repr(item.get(key)) for key in keys)
-
-    # Consume identical records first, including any number of stacked copies.
-    identical = defaultdict(deque)
-    for index, item in enumerate(candidate):
-        identical[signature(item), clip_flags(item, cand_clipped)].append(index)
-    for index, item in enumerate(reference):
-        bucket = identical.get((signature(item), clip_flags(item, ref_clipped)))
-        if bucket:
-            used_ref.add(index)
-            used_cand.add(bucket.popleft())
-
-    anchors = [Point(anchor(item)) for item in candidate]
-    spatial = STRtree(anchors)
+def _nearby_pairs(reference, candidate, used_ref, used_cand):
+    spatial = STRtree([Point(anchor(item)) for item in candidate])
     pairs = []
     for index, item in enumerate(reference):
         if index in used_ref:
@@ -256,6 +241,48 @@ def compare_vectors(
             ),
         )
         pairs.extend((score, text_edit, index, j) for score, text_edit, j in ranked)
+    return pairs
+
+
+def _included(item, common, excludes):
+    x1, y1, x2, y2 = corners(item)
+    return (
+        x1 <= common[0]
+        and y1 <= common[1]
+        and x2 >= 0
+        and y2 >= 0
+        and not any(x < x1 <= x2 < x + w and y < y1 <= y2 < y + h for x, y, w, h in excludes)
+    )
+
+
+def compare_vectors(reference, candidate, regions, excludes, common, clipped):
+    """Pair and compare vector items in the selected page regions."""
+    ref_clipped, cand_clipped = clipped
+
+    def region_ids(item):
+        return [r["id"] for r in regions if contains(r["box_mm"], center(item))]
+
+    reference, candidate = text_runs(reference), text_runs(candidate)
+    all_ref, all_cand = len(reference), len(candidate)
+    reference = list(filter(lambda item: _included(item, common, excludes), reference))
+    candidate = list(filter(lambda item: _included(item, common, excludes), candidate))
+    used_ref, used_cand = set(), set()
+
+    def signature(item):
+        keys = ("type", "box_mm", "rotation_deg", "text", "path", "fill", "stroke", "fill_rule")
+        return tuple(repr(item.get(key)) for key in keys)
+
+    # Consume identical records first, including any number of stacked copies.
+    identical = defaultdict(deque)
+    for index, item in enumerate(candidate):
+        identical[signature(item), clip_flags(item, cand_clipped)].append(index)
+    for index, item in enumerate(reference):
+        bucket = identical.get((signature(item), clip_flags(item, ref_clipped)))
+        if bucket:
+            used_ref.add(index)
+            used_cand.add(bucket.popleft())
+
+    pairs = _nearby_pairs(reference, candidate, used_ref, used_cand)
     changed = []
     for _, _, i, j in sorted(pairs):
         if i in used_ref or j in used_cand:

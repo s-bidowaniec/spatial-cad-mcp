@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_raw
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import fromstring
 from jsonschema import Draft202012Validator
 from PIL import Image
 from pypdf.errors import PyPdfError
@@ -27,6 +29,14 @@ from .pdf_source import MAX_PDF_BYTES, MissingPage, inspect_pdf
 
 MAX_LAYOUT_BYTES = 8 * 1024**2
 MAX_SOURCE_BYTES = MAX_PDF_BYTES
+MAX_LAYOUT_PAGES = 32
+MAX_DRAWABLE_ITEMS = 4000
+MAX_PAGE_MM = 5000
+MAX_PATH_COMMANDS = 20_000
+MAX_LAYOUT_STYLES = 100
+MAX_STYLE_CLASSES = 2000
+MAX_BUNDLE_IMAGE_PIXELS = 32_000_000
+QGIS_IMPORT_FAILURE = 2
 
 
 class ConversionError(Exception):
@@ -41,6 +51,7 @@ class ConversionError(Exception):
 
 
 def read_limited(path: Path, limit: int) -> bytes:
+    """Read a file up to the supplied byte limit."""
     with path.open("rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
@@ -49,6 +60,7 @@ def read_limited(path: Path, limit: int) -> bytes:
 
 
 def finite_number(value: str) -> float:
+    """Parse a numeric field and reject non-finite values."""
     number = float(value)
     if not math.isfinite(number):
         raise ValueError("Non-finite layout coordinate")
@@ -56,6 +68,7 @@ def finite_number(value: str) -> float:
 
 
 def pdf_layout(request: dict, path: Path) -> dict:
+    """Inspect the requested PDF pages for conversion."""
     try:
         relative = path.relative_to(request["root"]).as_posix()
         if "\\" in relative or re.match(r"[A-Za-z]:", relative):
@@ -85,6 +98,7 @@ def pdf_layout(request: dict, path: Path) -> dict:
 
 
 def load_layout(request: dict) -> dict:
+    """Load the source layout from a PDF or serialized inventory."""
     path = Path(request["source"])
     try:
         layout = (
@@ -96,31 +110,37 @@ def load_layout(request: dict) -> dict:
                 parse_float=finite_number,
             )
         )
-        if not Draft202012Validator(request["schema"]).is_valid(layout):
-            raise ValueError("Schema validation failed")
-        pages = layout["pages"]
-        if not pages:
-            raise ValueError("No pages")
-        items = [item for page in pages for item in page["items"]]
-        for records in (pages, items, layout["sources"], layout["assets"], layout["styles"]):
-            if len({record["id"] for record in records}) != len(records):
-                raise ValueError("Duplicate IDs")
-        if (
-            len(pages) > 32
-            or len(items) > 4000
-            or len(layout["assets"]) > MAX_ASSETS
-            or len(layout["styles"]) > 100
-            or sum(len(style["renderer"].get("classes", [])) for style in layout["styles"]) > 2000
-            or any(max(page["size_mm"]) > 5000 for page in pages)
-            or sum(len(item.get("path", ())) for item in items) > 20_000
-        ):
-            raise ConversionError("layout_limit_exceeded")
-        return layout
+        _validate_layout(layout, request["schema"])
     except (ValueError, RecursionError, OSError) as exc:
         raise ConversionError("invalid_layout_template") from exc
+    return layout
+
+
+def _validate_layout(layout: dict, schema: dict) -> None:
+    if not Draft202012Validator(schema).is_valid(layout):
+        raise ValueError("Schema validation failed")
+    pages = layout["pages"]
+    if not pages:
+        raise ValueError("No pages")
+    items = [item for page in pages for item in page["items"]]
+    for records in (pages, items, layout["sources"], layout["assets"], layout["styles"]):
+        if len({record["id"] for record in records}) != len(records):
+            raise ValueError("Duplicate IDs")
+    if (
+        len(pages) > MAX_LAYOUT_PAGES
+        or len(items) > MAX_DRAWABLE_ITEMS
+        or len(layout["assets"]) > MAX_ASSETS
+        or len(layout["styles"]) > MAX_LAYOUT_STYLES
+        or sum(len(style["renderer"].get("classes", [])) for style in layout["styles"])
+        > MAX_STYLE_CLASSES
+        or any(max(page["size_mm"]) > MAX_PAGE_MM for page in pages)
+        or sum(len(item.get("path", ())) for item in items) > MAX_PATH_COMMANDS
+    ):
+        raise ConversionError("layout_limit_exceeded")
 
 
 def file_bytes(sandbox: WorkspaceSandbox, record: dict, limit: int) -> bytes:
+    """Read a workspace input that matches the recorded identity."""
     path = sandbox.resolve(record["path"], must_exist=True, expect=("file",))
     data = read_limited(path, limit)
     if sha256(data).hexdigest() != record["sha256"]:
@@ -129,6 +149,7 @@ def file_bytes(sandbox: WorkspaceSandbox, record: dict, limit: int) -> bytes:
 
 
 def embedded_image(source: bytes, asset: dict) -> Image.Image:
+    """Decode an image embedded at the recorded PDF object locator."""
     locator = asset["provenance"]["locator"]
     page_index = locator["page"] - 1
     indices = locator.get("object_path") or [locator["object_index"]]
@@ -154,6 +175,7 @@ def embedded_image(source: bytes, asset: dict) -> Image.Image:
 
 
 def raster_image(sandbox: WorkspaceSandbox, asset: dict) -> Image.Image:
+    """Read and verify a linked raster before decoding it."""
     data = file_bytes(sandbox, asset, MAX_IMAGE_BYTES)
     with Image.open(BytesIO(data), formats=["PNG", "JPEG"]) as image:
         if image.width * image.height > MAX_IMAGE_PIXELS:
@@ -164,6 +186,7 @@ def raster_image(sandbox: WorkspaceSandbox, asset: dict) -> Image.Image:
 def write_assets(
     sandbox: WorkspaceSandbox, layout: dict, bundle: Path, diagnostics: list[dict]
 ) -> dict:
+    """Write the referenced images into the staged asset bundle."""
     wanted = {
         item["asset_id"]
         for page in layout["pages"]
@@ -185,10 +208,7 @@ def write_assets(
             if asset["hash_basis"] == "pdf_raw_image_stream":
                 source_id = asset["provenance"]["source_id"]
                 if source_id != last_source:
-                    source = sources[source_id]
-                    if source["type"] != "pdf":
-                        raise ValueError("Expected PDF source")
-                    pdf = file_bytes(sandbox, source, MAX_SOURCE_BYTES)
+                    pdf = _source_pdf(sandbox, sources[source_id])
                     last_source = source_id
                 image = embedded_image(pdf, asset)
             else:
@@ -207,7 +227,7 @@ def write_assets(
             pass
         else:
             total_pixels += image.width * image.height
-            if total_pixels > 32_000_000:
+            if total_pixels > MAX_BUNDLE_IMAGE_PIXELS:
                 raise ConversionError("layout_limit_exceeded")
             # Generate names independently of source paths and keep PNGs free of source metadata.
             path = bundle / "assets" / f"image-{len(files) + 1}.png"
@@ -232,7 +252,14 @@ def write_assets(
     return files
 
 
+def _source_pdf(sandbox: WorkspaceSandbox, source: dict) -> bytes:
+    if source["type"] != "pdf":
+        raise ValueError("Expected PDF source")
+    return file_bytes(sandbox, source, MAX_SOURCE_BYTES)
+
+
 def convert(request_path: Path) -> dict:
+    """Convert the requested layout and stage its output and diagnostics."""
     request = json.loads(request_path.read_text(encoding="utf-8"))
     layout = load_layout(request)
     stage = request_path.parent
@@ -254,8 +281,8 @@ def convert(request_path: Path) -> dict:
     )
     run_qgis("qgis_layout/build.py", job, "qgis_conversion_failed", local_imports=True)
     try:
-        ET.fromstring(read_limited(bundle / "layout.qpt", MAX_LAYOUT_BYTES))
-    except ET.ParseError as exc:
+        fromstring(read_limited(bundle / "layout.qpt", MAX_LAYOUT_BYTES), forbid_dtd=True)
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise ConversionError("qgis_conversion_failed") from exc
     report = json.loads((stage / "qgis-result.json").read_text(encoding="utf-8"))
     diagnostics.extend(report["diagnostics"])
@@ -273,11 +300,12 @@ def convert(request_path: Path) -> dict:
 
 
 def run_qgis(worker: str, job: Path, failure: str, *, local_imports: bool = False) -> None:
+    """Run the requested QGIS worker and translate a failed exit."""
     executable = os.environ.get("MCP_CAD_QGIS_PYTHON", "/usr/bin/python3")
     # Keep environment and user-site isolation. The layout worker's dedicated
     # script directory supplies its helper module without shadowing stdlib names.
     isolation = ["-E", "-s"] if local_imports else ["-I"]
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - operator-configured executable, fixed worker argv
         [executable, *isolation, "-B", str(Path(__file__).parent / worker), str(job)],
         env={
             **os.environ,
@@ -290,11 +318,12 @@ def run_qgis(worker: str, job: Path, failure: str, *, local_imports: bool = Fals
         check=False,
     )
     if result.returncode:
-        code = "qgis_worker_unavailable" if result.returncode == 2 else failure
+        code = "qgis_worker_unavailable" if result.returncode == QGIS_IMPORT_FAILURE else failure
         raise ConversionError(code, qgis_exit_status=result.returncode)
 
 
 def main() -> None:
+    """Run layout conversion with worker resource limits."""
     resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
     resource.setrlimit(resource.RLIMIT_CPU, (12, 14))
     try:

@@ -18,6 +18,7 @@ class MissingPage(Exception):
 
 
 def inspect_pdf(data: bytes, path: str, number: int, window: range | None = None) -> dict:
+    """Open and inspect one page of a bounded PDF input."""
     if len(data) > MAX_PDF_BYTES:
         raise LimitExceeded
     if b"%PDF-" not in data[:1024]:

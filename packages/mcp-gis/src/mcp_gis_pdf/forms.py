@@ -6,6 +6,7 @@ import pypdfium2 as pdfium
 from pypdfium2 import raw
 
 from .geometry import (
+    RECTANGLE_CORNERS,
     Box,
     PageSpace,
     bbox,
@@ -15,10 +16,14 @@ from .geometry import (
     straight_edges,
 )
 
+MAX_MARK_BYTES = 256
+MAX_CLIP_PATHS = 32
+
 
 def mark_string(getter, *args) -> str:
+    """Read a PDFium mark attribute as a Unicode string."""
     length = c_ulong()
-    if not getter(*args, None, 0, byref(length)) or not 0 < length.value <= 256:
+    if not getter(*args, None, 0, byref(length)) or not 0 < length.value <= MAX_MARK_BYTES:
         return ""
     buffer = (raw.FPDF_WCHAR * (length.value // 2))()
     if not getter(*args, buffer, length.value, byref(length)):
@@ -27,6 +32,7 @@ def mark_string(getter, *args) -> str:
 
 
 def optional_layers(obj: pdfium.PdfObject) -> tuple[str, ...]:
+    """Return the optional content layer names on an object."""
     names = []
     for index in range(min(raw.FPDFPageObj_CountMarks(obj), 32)):
         mark = raw.FPDFPageObj_GetMark(obj, index)
@@ -42,12 +48,13 @@ class UnsupportedClip(Exception):
 
 
 def rectangular_clip(obj, space: PageSpace, parent: pdfium.PdfMatrix, bounds: Box) -> Box | None:
+    """Transform a supported rectangular form clip into page coordinates."""
     clip = raw.FPDFPageObj_GetClipPath(obj)
     if not clip:
         return bounds
     count = raw.FPDFClipPath_CountPaths(clip)
     # PDFium returns -1 for no clip and zero for an active text-only clip.
-    if count == 0 or count > 32:
+    if count == 0 or count > MAX_CLIP_PATHS:
         raise UnsupportedClip
     for index in range(count):
         segments = raw.FPDFClipPath_CountPathSegments(clip, index)
@@ -60,7 +67,7 @@ def rectangular_clip(obj, space: PageSpace, parent: pdfium.PdfMatrix, bounds: Bo
         )
         if (
             commands
-            and len(commands) == 4
+            and len(commands) == RECTANGLE_CORNERS
             and [row["op"] for row in commands]
             == [
                 "M",

@@ -31,6 +31,7 @@ from qgis.PyQt.QtXml import QDomDocument
 
 
 def color(paint: dict | None) -> QColor:
+    """Convert layout paint channels to a Qt color."""
     if paint is None:
         return QColor(0, 0, 0, 0)
     components = paint["components"]
@@ -43,10 +44,12 @@ def color(paint: dict | None) -> QColor:
 
 
 def paint_string(paint: dict | None) -> str:
+    """Encode a Qt color for QGIS symbol properties."""
     return ",".join(map(str, color(paint).getRgb()))
 
 
 def fill_symbol(item: dict) -> QgsFillSymbol:
+    """Build a QGIS fill symbol with the requested stroke."""
     stroke = item.get("stroke")
     return QgsFillSymbol.createSimple(
         {
@@ -64,6 +67,7 @@ class UnsupportedRenderer(ValueError):
 
 
 def class_paint(record: dict, swatches: dict, raster: bool) -> dict:
+    """Resolve class paint from one supported symbol or a painted swatch."""
     layers = record.get("symbol_layers", [])
     if "swatch_id" in record:
         swatch = swatches.get(record["swatch_id"])
@@ -76,6 +80,7 @@ def class_paint(record: dict, swatches: dict, raster: bool) -> dict:
 
 
 def vector_symbol(paint: dict, opacity: float):
+    """Build a native vector symbol and apply the renderer opacity."""
     kind = paint["type"]
     stroke = paint.get("stroke")
     size = paint.get("size_mm")
@@ -103,6 +108,7 @@ def vector_symbol(paint: dict, opacity: float):
 
 
 def renderer_text(value) -> bool:
+    """Check that the value is a nonempty XML-safe string."""
     return (
         isinstance(value, str)
         and bool(value)
@@ -111,6 +117,7 @@ def renderer_text(value) -> bool:
 
 
 def interval_bounds(classes: list[dict]) -> list[tuple]:
+    """Validate class intervals and preserve their endpoint inclusivity."""
     bounds = []
     for row in classes:
         lower, upper = row.get("lower"), row.get("upper")
@@ -134,6 +141,7 @@ def interval_bounds(classes: list[dict]) -> list[tuple]:
 
 
 def vector_layer(spec: dict, classes: list[dict], paints: list[dict]) -> QgsVectorLayer:
+    """Construct an in-memory vector layer with the requested renderer."""
     geometry = {"fill": "Polygon", "line": "LineString", "marker": "Point"}
     kinds = {paint["type"] for paint in paints}
     if len(kinds) != 1 or not kinds <= geometry.keys():
@@ -149,23 +157,7 @@ def vector_layer(spec: dict, classes: list[dict], paints: list[dict]) -> QgsVect
         raise UnsupportedRenderer("Supply a literal target vector field name.")
     column = QgsExpression.quotedColumnRef(field)
     if kind == "unique_value":
-        values = [row.get("value") for row in classes]
-        strings = all(renderer_text(value) for value in values)
-        integers = all(type(value) is int and -(2**31) <= value < 2**31 for value in values)
-        if (
-            not (strings or integers)
-            or len(set(values)) != len(values)
-            or any(
-                {"lower", "upper", "lower_inclusive", "upper_inclusive"} & row.keys()
-                for row in classes
-            )
-        ):
-            raise UnsupportedRenderer("Supply unique, nonempty text or 32-bit integer categories.")
-        categories = [
-            QgsRendererCategory(value, symbol, row["label"])
-            for value, symbol, row in zip(values, symbols, classes, strict=True)
-        ]
-        layer.setRenderer(QgsCategorizedSymbolRenderer(column, categories))
+        layer.setRenderer(_categorized_renderer(column, classes, symbols))
     else:
         # Native graduated ranges cannot express arbitrary endpoint inclusivity.
         rule = QgsRuleBasedRenderer.Rule
@@ -180,7 +172,27 @@ def vector_layer(spec: dict, classes: list[dict], paints: list[dict]) -> QgsVect
     return layer
 
 
+def _categorized_renderer(column, classes, symbols):
+    values = [row.get("value") for row in classes]
+    strings = all(renderer_text(value) for value in values)
+    integers = all(type(value) is int and -(2**31) <= value < 2**31 for value in values)
+    if (
+        not (strings or integers)
+        or len(set(values)) != len(values)
+        or any(
+            {"lower", "upper", "lower_inclusive", "upper_inclusive"} & row.keys() for row in classes
+        )
+    ):
+        raise UnsupportedRenderer("Supply unique, nonempty text or 32-bit integer categories.")
+    categories = [
+        QgsRendererCategory(value, symbol, row["label"])
+        for value, symbol, row in zip(values, symbols, classes, strict=True)
+    ]
+    return QgsCategorizedSymbolRenderer(column, categories)
+
+
 def transparent_range(lower: float, upper: float):
+    """Create a transparent mask for a closed raster value interval."""
     pixel = QgsRasterTransparency.TransparentSingleValuePixel()
     pixel.min = lower
     pixel.max = upper
@@ -189,6 +201,7 @@ def transparent_range(lower: float, upper: float):
 
 
 def raster_layer(spec: dict, classes: list[dict], paints: list[dict]) -> QgsRasterLayer:
+    """Build a discrete single-band raster renderer and its transparency mask."""
     if "band" not in spec or any(
         paint.keys() != {"type", "color"} or paint["type"] != "raster" for paint in paints
     ):
@@ -237,6 +250,7 @@ def raster_layer(spec: dict, classes: list[dict], paints: list[dict]) -> QgsRast
 
 
 def style_layer(spec: dict, swatches: dict) -> QgsMapLayer:
+    """Translate a supported neutral renderer into a native QGIS layer."""
     kind = spec["type"]
     if kind == "unsupported":
         raise UnsupportedRenderer("This source renderer has no supported translation.")
@@ -266,6 +280,7 @@ def style_layer(spec: dict, swatches: dict) -> QgsMapLayer:
 
 
 def preserve_raster_precision(doc: QDomDocument, layer: QgsRasterLayer) -> None:
+    """Write raster break values at double precision in the QML document."""
     # QGIS rounds raster numbers to 15 significant digits in its XML writer.
     # Keep double precision so reloading the style does not shift class breaks.
     renderer = layer.renderer()
@@ -288,7 +303,14 @@ def preserve_raster_precision(doc: QDomDocument, layer: QgsRasterLayer) -> None:
         node.setAttribute("max", repr(mask.max))
 
 
+def _style_from_record(style: dict, swatches: dict) -> QgsMapLayer:
+    if style["provenance"]["status"] in {"unsupported", "unset"}:
+        raise UnsupportedRenderer("Renderer behavior is unresolved in the source.")
+    return style_layer(style["renderer"], swatches)
+
+
 def write_styles(job: dict, bundle: Path, diagnostics: list[dict]) -> list[dict]:
+    """Write supported layer styles and report unsupported renderer records."""
     swatches = {
         item["id"]: item
         for page in job["pages"]
@@ -300,9 +322,7 @@ def write_styles(job: dict, bundle: Path, diagnostics: list[dict]) -> list[dict]
         entry = {key: style[key] for key in ("id", "layer_role", "provenance")}
         entry["renderer_type"] = style["renderer"]["type"]
         try:
-            if style["provenance"]["status"] in {"unsupported", "unset"}:
-                raise UnsupportedRenderer("Renderer behavior is unresolved in the source.")
-            layer = style_layer(style["renderer"], swatches)
+            layer = _style_from_record(style, swatches)
         except UnsupportedRenderer as exc:
             entry["status"] = "unsupported"
             diagnostics.append(

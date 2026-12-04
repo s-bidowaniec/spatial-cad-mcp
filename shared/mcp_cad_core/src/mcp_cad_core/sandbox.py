@@ -100,6 +100,7 @@ class WorkspaceSandbox:
         Raises:
             SandboxError: With codes ``path_traversal``, ``path_outside_workspace``,
                 ``file_not_found``, ``not_a_file`` or ``not_a_dir``.
+
         """
         if not isinstance(expect, tuple):  # pragma: no cover - defensive
             expect = tuple(expect)
@@ -152,6 +153,7 @@ class WorkspaceSandbox:
         Raises:
             SandboxError: With codes ``path_traversal``, ``path_outside_workspace``,
                 ``output_exists``.
+
         """
         # Normalize Windows-style separators first; reject '', '.', '..' explicitly
         # (on Python 3.12+ PurePath("..").name == "..", so the name check alone
@@ -184,6 +186,7 @@ def workspace_sandbox(env: Mapping[str, str] | None = None) -> WorkspaceSandbox:
     Raises:
         SandboxError: ``workspace_not_configured`` when the variable is unset
             or empty; the sandbox constructor's codes for invalid roots.
+
     """
     source = os.environ if env is None else env
     root = source.get(WORKSPACE_ROOT_ENV, "")

@@ -75,6 +75,7 @@ def ifc_summary(ifc_path: str) -> dict[str, Any]:
         Envelope with data: model name, schema version (e.g. IFC4), length
         unit, total entity count, total product count, per-class product
         counts (top 25 by frequency).
+
     """
     model = _resolve_input(ifc_path)
     counts = Counter(e.is_a() for e in model.by_type("IfcProduct"))
@@ -111,7 +112,7 @@ def _header_file_name(model: ifcopenshell.file) -> str | None:
         file_name = file_name() if callable(file_name) else file_name
         name = getattr(file_name, "name", None)
         return str(name) if name else None
-    except Exception:
+    except (AttributeError, RuntimeError, TypeError, ValueError):
         return None
 
 
@@ -155,6 +156,7 @@ def ifc_query_elements(
     Returns:
         Envelope with data.elements (list) plus pagination metadata
         (total, limit, offset, has_more, next_offset).
+
     """
     model = _resolve_input(ifc_path)
     if not ifc_class or not ifc_class.strip():
@@ -209,6 +211,7 @@ def ifc_get_psets(ifc_path: str, global_id: str) -> dict[str, Any]:
         Envelope with data.psets: mapping of property set name to
         property->value mapping, plus counts. Long values are truncated
         (see meta for notes).
+
     """
     model = _resolve_input(ifc_path)
     guid = (global_id or "").strip()
@@ -286,6 +289,7 @@ def ifc_validate_required_props(
         Envelope with data.summary (checked count, issue count, pass rate)
         and data.issues (paginated records with global_id, element name,
         and missing property names).
+
     """
     model = _resolve_input(ifc_path)
     class_name = (ifc_class or "").strip()

@@ -49,6 +49,25 @@ except ImportError:
         sys.exit(2)
     raise
 
+MIN_SEGMENT_POINTS = 2
+MIN_ROTATION_DETERMINANT = 1e-6
+
+
+def _painter_path(commands: list[dict]) -> QPainterPath:
+    path = QPainterPath()
+    for command in commands:
+        points = [QPointF(*point) for point in command["points_mm"]]
+        match command["op"]:
+            case "M":
+                path.moveTo(*points)
+            case "L":
+                path.lineTo(*points)
+            case "C":
+                path.cubicTo(*points)
+            case "Z":
+                path.closeSubpath()
+    return path
+
 
 class LayoutBuilder:
     """Create native QGIS items from one validated neutral layout."""
@@ -66,6 +85,7 @@ class LayoutBuilder:
         self.count = 0
 
     def diagnostic(self, item: dict, code: str, message: str) -> None:
+        """Record a conversion diagnostic for a layout item."""
         self.diagnostics.append(
             {
                 "code": code,
@@ -78,6 +98,7 @@ class LayoutBuilder:
     def add(
         self, native: QgsLayoutItem, item: dict, page: int, box: tuple, rotation: float
     ) -> None:
+        """Place and register a native QGIS item on a page."""
         x, y, width, height = box
         self.layout.addLayoutItem(native)
         native.setId(item["id"])
@@ -90,7 +111,7 @@ class LayoutBuilder:
         native.attemptMove(QgsLayoutPoint(x, y), False, False, page)
         self.count += 1
 
-    def label(self, item: dict, page: int) -> None:
+    def _label_format(self, item: dict) -> QgsTextFormat:
         source = item["text"]
         name = source.get("font") or ""
         desired = self.job["font_substitutions"].get(name, name)
@@ -124,7 +145,12 @@ class LayoutBuilder:
         fmt.setSize(size_pt)
         if "fill" in item or "stroke" in item:
             fmt.setColor(color(item.get("fill", item.get("stroke"))))
+        return fmt
 
+    def label(self, item: dict, page: int) -> None:
+        """Build and position a native QGIS label."""
+        source = item["text"]
+        fmt = self._label_format(item)
         literal = source.get("literal")
         if literal is None:
             literal = "{" + source["field_ref"] + "}"
@@ -180,18 +206,8 @@ class LayoutBuilder:
         )
 
     def geometry(self, item: dict, page: int) -> None:
-        path = QPainterPath()
-        for command in item["path"]:
-            points = [QPointF(*point) for point in command["points_mm"]]
-            match command["op"]:
-                case "M":
-                    path.moveTo(*points)
-                case "L":
-                    path.lineTo(*points)
-                case "C":
-                    path.cubicTo(*points)
-                case "Z":
-                    path.closeSubpath()
+        """Build native QGIS line and fill items from vector commands."""
+        path = _painter_path(item["path"])
         segments = path.toSubpathPolygons()
         if len(segments) > 1 and "fill" in item:
             if "stroke" not in item:
@@ -214,7 +230,7 @@ class LayoutBuilder:
                 "The curve was approximated with editable straight segments.",
             )
         for index, segment in enumerate(segments):
-            if len(segment) < 2:
+            if len(segment) < MIN_SEGMENT_POINTS:
                 continue
             bounds = segment.boundingRect()
             nodes = QPolygonF([point - bounds.topLeft() for point in segment])
@@ -239,6 +255,7 @@ class LayoutBuilder:
             self.add(native, part, page, box, 0)
 
     def box_item(self, item: dict, page: int) -> None:
+        """Create a native box or image item from layout evidence."""
         box = item["box_mm"]
         rotation = item["rotation_deg"]
         kind = item["type"]
@@ -300,6 +317,7 @@ class LayoutBuilder:
             native.zoomToExtent(QgsRectangle(0, 0, *box[2:]))
 
     def build(self) -> None:
+        """Build all requested pages and their items."""
         for index, page in enumerate(self.job["pages"]):
             paper = QgsLayoutItemPage(self.layout)
             paper.setId(page["id"])
@@ -321,7 +339,7 @@ def picture_box(box: list[float], rotation: float) -> tuple[float, float, float,
     cosine, sine = math.cos(angle), math.sin(angle)
     c, s = abs(cosine), abs(sine)
     determinant = c * c - s * s
-    if abs(determinant) > 1e-6:
+    if abs(determinant) > MIN_ROTATION_DETERMINANT:
         local_width = (c * width - s * height) / determinant
         local_height = (c * height - s * width) / determinant
         if min(local_width, local_height) > 0:
@@ -335,6 +353,7 @@ def picture_box(box: list[float], rotation: float) -> tuple[float, float, float,
 
 
 def main() -> None:
+    """Build and export the staged layout in the QGIS worker."""
     job = Path(sys.argv[1])
     stage = job.parent
     bundle = stage / "bundle"

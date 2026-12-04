@@ -34,6 +34,15 @@ def daylight_args() -> dict:
     }
 
 
+def _assert_geojson_export(tmp_path):
+    result = json.loads((tmp_path / "outputs/catch.geojson").read_bytes())
+    assert result["type"] == "FeatureCollection"
+    assert [feature["properties"]["side"] for feature in result["features"]] == ["left", "right"]
+    for feature in result["features"]:
+        assert feature["geometry"]["type"] == "LineString"
+        assert len(feature["geometry"]["coordinates"]) == len(feature["properties"]["distances"])
+
+
 def test_daylight_cut_fill_and_exports(commands, tmp_path):
     source = tmp_path / "terrain.obj"
     original = terrain_strip(source, [(-10, 0), (10, 0)])
@@ -46,8 +55,10 @@ def test_daylight_cut_fill_and_exports(commands, tmp_path):
             summary = await call(mesh, "cadmesh_summary", {"mesh_path": source.name})
             assert (summary["vertex_count"], summary["triangle_count"]) == (4, 2)
             tool = next(tool for tool in (await mesh.list_tools()).tools if tool.name == DAYLIGHT)
-            assert tool.inputSchema["additionalProperties"] is False
-            assert tool.outputSchema["type"] == "object"
+            assert (
+                tool.inputSchema["additionalProperties"] is False
+                and tool.outputSchema["type"] == "object"
+            )
             args = daylight_args()
             result = await call(mesh, DAYLIGHT, {**args, "output_name": "catch.geojson"})
             assert result["no_contact_count"] == 0
@@ -89,12 +100,7 @@ def test_daylight_cut_fill_and_exports(commands, tmp_path):
 
     asyncio.run(workflow())
     assert source.read_bytes() == original
-    result = json.loads((tmp_path / "outputs/catch.geojson").read_bytes())
-    assert result["type"] == "FeatureCollection"
-    assert [feature["properties"]["side"] for feature in result["features"]] == ["left", "right"]
-    for feature in result["features"]:
-        assert feature["geometry"]["type"] == "LineString"
-        assert len(feature["geometry"]["coordinates"]) == len(feature["properties"]["distances"])
+    _assert_geojson_export(tmp_path)
 
 
 def test_daylight_narrow_ridge_and_search_limit(commands, tmp_path):

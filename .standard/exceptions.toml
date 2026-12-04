@@ -30,9 +30,9 @@ removal_criteria = "cargo fmt --check, cargo clippy -D warnings and cargo deny c
 
 [[exceptions]]
 id = "E-PY"
-rules = ["STD-020.mypy-strict", "STD-020.ruff-extend", "STD-020.tool-pin"]
+rules = ["STD-020.mypy-strict", "STD-020.tool-pin"]
 paths = ["pyproject.toml"]
-rationale = "The shared Ruff selection, strict mypy and exact pins need a per-finding legacy baseline that the checker does not provide yet."
+rationale = "Strict mypy and exact development-tool pins are tracked separately in issue #16."
 issue = "#16"
 adr = "docs/adr/0001-standard-adoption-exceptions.md"
 owner = "s-bidowaniec"
@@ -40,7 +40,7 @@ approval = "pending owner review of PR #15"
 start = "2026-12-02"
 expiry = "2027-01-31"
 compensating_check = "ci.yml runs ruff check, ruff format --check and pytest."
-removal_criteria = "pyproject.toml extends .standard/ruff.toml, mypy strict passes or findings are baselined, tools pinned exactly."
+removal_criteria = "Strict mypy passes or findings are baselined, and development tools are pinned exactly."
 
 [[exceptions]]
 id = "E-TOOLS"

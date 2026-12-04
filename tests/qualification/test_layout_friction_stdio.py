@@ -3,9 +3,9 @@
 import asyncio
 import json
 import sys
-import xml.etree.ElementTree as ET
 
 import pytest
+from defusedxml.ElementTree import parse
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
@@ -66,7 +66,7 @@ def test_control_glyph_and_qpt_syntax(commands, tmp_path, layout_worker):
                 gis, CONVERT, {"layout_path": "neutral.json", "output_name": "clean"}
             )
             qpt = tmp_path / result["qpt_path"]
-            assert ET.parse(qpt).find("./LayoutItem").get("labelText") == "A\ufffdB"
+            assert parse(qpt).find("./LayoutItem").get("labelText") == "A\ufffdB"
             manifest = json.loads((tmp_path / result["manifest_path"]).read_text())
             assert any(
                 row["code"] == "label_xml_character_replaced" for row in manifest["diagnostics"]
@@ -178,7 +178,7 @@ def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_pat
                     "font_substitutions": {row["font"]: "Liberation Sans" for row in labels},
                 },
             )
-            root = ET.parse(tmp_path / result["qpt_path"])
+            root = parse(tmp_path / result["qpt_path"])
             formats = {
                 row.get("labelText"): row.find(".//text-style")
                 for row in root.findall("./LayoutItem")
@@ -204,6 +204,60 @@ def test_grouped_pdf_glyphs_round_trip_with_style_and_baseline(commands, tmp_pat
                 assert not row.get("text_changed")
 
     asyncio.run(verify())
+
+
+async def _assert_rendered_swatches(gis, tmp_path, red, blue):
+    converted = await call(gis, CONVERT, {"pdf_path": "swatches.pdf", "output_name": "swatches"})
+    diff = await call(
+        gis,
+        DIFF,
+        {
+            "reference_pdf_path": "swatches.pdf",
+            "qpt_path": converted["qpt_path"],
+            "output_name": "swatch-diff",
+            "regions": [
+                {"id": "red", "box_mm": [43 * MM, 108 * MM, 7 * MM, 5 * MM]},
+                {"id": "blue", "box_mm": [58 * MM, 108 * MM, 7 * MM, 5 * MM]},
+            ],
+        },
+    )
+    assert diff["vector"]["matched"] == 2
+    for region in diff["pixel"]["regions"]:
+        assert region["ink_pixels"] == region["compared_pixels"] > 0
+        assert region["changed_pixels"] == 0
+    details = json.loads((tmp_path / "outputs/swatch-diff/diff.json").read_text())
+    clipped = {
+        row["target_id"]
+        for row in details["vector"]["reference_diagnostics"]
+        if row["code"] == "rectangular_clip_applied"
+    }
+    assert clipped == {red["id"], blue["id"]}
+
+
+def _write_matching_clip_pdf(tmp_path, page_size, form_width, page_scale, fill, large_sheet):
+    pdf = Canvas(str(tmp_path / "matching.pdf"), pagesize=page_size, invariant=True)
+    pdf.beginForm("rectangle", 0, 0, form_width, 60)
+    # Large form coordinates amplify rounding before the page transform is applied.
+    pdf.translate(10000.3 if large_sheet else 5.3, 10.2)
+    pdf.scale(1.13, 1.13)
+    pdf.saveState()
+    path = pdf.beginPath()
+    path.rect(0, 0, 20, 12)
+    pdf.clipPath(path, stroke=0, fill=0)
+    pdf.rect(0, 0, 20, 12, stroke=1, fill=fill)
+    pdf.restoreState()
+    if not fill:
+        pdf.line(10, 0, 10, 12)
+    pdf.endForm()
+    pdf.beginForm("legend", 0, 0, form_width, 100)
+    pdf.translate(8.7, 9.1)
+    pdf.scale(0.9, 0.9)
+    pdf.doForm("rectangle")
+    pdf.endForm()
+    pdf.translate(30.4, 40.2)
+    pdf.scale(page_scale, page_scale)
+    pdf.doForm("legend")
+    pdf.save()
 
 
 def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
@@ -252,33 +306,7 @@ def test_nested_clipped_swatches(commands, tmp_path, monkeypatch):
                 )
 
             if render:
-                converted = await call(
-                    gis, CONVERT, {"pdf_path": "swatches.pdf", "output_name": "swatches"}
-                )
-                diff = await call(
-                    gis,
-                    DIFF,
-                    {
-                        "reference_pdf_path": "swatches.pdf",
-                        "qpt_path": converted["qpt_path"],
-                        "output_name": "swatch-diff",
-                        "regions": [
-                            {"id": "red", "box_mm": [43 * MM, 108 * MM, 7 * MM, 5 * MM]},
-                            {"id": "blue", "box_mm": [58 * MM, 108 * MM, 7 * MM, 5 * MM]},
-                        ],
-                    },
-                )
-                assert diff["vector"]["matched"] == 2
-                for region in diff["pixel"]["regions"]:
-                    assert region["ink_pixels"] == region["compared_pixels"] > 0
-                    assert region["changed_pixels"] == 0
-                details = json.loads((tmp_path / "outputs/swatch-diff/diff.json").read_text())
-                clipped = {
-                    row["target_id"]
-                    for row in details["vector"]["reference_diagnostics"]
-                    if row["code"] == "rectangular_clip_applied"
-                }
-                assert clipped == {red["id"], blue["id"]}
+                await _assert_rendered_swatches(gis, tmp_path, red, blue)
 
     asyncio.run(verify())
 
@@ -290,29 +318,7 @@ def test_nested_matching_clip_preserves_stroke(commands, tmp_path, monkeypatch, 
     page_size = landscape(A0) if large_sheet else (180, 160)
     form_width = 11000 if large_sheet else 100
     page_scale = 0.24 if large_sheet else 1
-    pdf = Canvas(str(tmp_path / "matching.pdf"), pagesize=page_size, invariant=True)
-    pdf.beginForm("rectangle", 0, 0, form_width, 60)
-    # Large form coordinates amplify rounding before the page transform is applied.
-    pdf.translate(10000.3 if large_sheet else 5.3, 10.2)
-    pdf.scale(1.13, 1.13)
-    pdf.saveState()
-    path = pdf.beginPath()
-    path.rect(0, 0, 20, 12)
-    pdf.clipPath(path, stroke=0, fill=0)
-    pdf.rect(0, 0, 20, 12, stroke=1, fill=fill)
-    pdf.restoreState()
-    if not fill:
-        pdf.line(10, 0, 10, 12)
-    pdf.endForm()
-    pdf.beginForm("legend", 0, 0, form_width, 100)
-    pdf.translate(8.7, 9.1)
-    pdf.scale(0.9, 0.9)
-    pdf.doForm("rectangle")
-    pdf.endForm()
-    pdf.translate(30.4, 40.2)
-    pdf.scale(page_scale, page_scale)
-    pdf.doForm("legend")
-    pdf.save()
+    _write_matching_clip_pdf(tmp_path, page_size, form_width, page_scale, fill, large_sheet)
 
     async def verify():
         async with connect(commands, "mcp-gis", tmp_path) as gis:

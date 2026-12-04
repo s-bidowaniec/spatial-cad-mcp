@@ -21,7 +21,10 @@ import os
 import sys
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
-_configured = False
+
+
+class _StderrHandler(logging.StreamHandler):
+    """Identify the handler installed by this module."""
 
 
 def configure_logging(level: str | int | None = None) -> None:
@@ -30,14 +33,17 @@ def configure_logging(level: str | int | None = None) -> None:
     Reads the level from ``MCP_CAD_LOG_LEVEL`` unless given explicitly.
     Calling it twice is a no-op unless the level changes.
     """
-    global _configured
     if level is None:
         level = os.environ.get("MCP_CAD_LOG_LEVEL", "INFO").upper()
     root = logging.getLogger("mcp_cad")
-    if _configured and root.level == logging.getLevelName(level):
+    if (
+        len(root.handlers) == 1
+        and isinstance(root.handlers[0], _StderrHandler)
+        and root.level == logging.getLevelName(level)
+    ):
         return
 
-    handler = logging.StreamHandler(sys.stderr)
+    handler = _StderrHandler(sys.stderr)
     handler.setFormatter(logging.Formatter(_LOG_FORMAT))
     root.handlers.clear()
     root.addHandler(handler)
@@ -45,7 +51,6 @@ def configure_logging(level: str | int | None = None) -> None:
     # Never let the root logger write to stdout handlers inherited from
     # environments that configure logging before us.
     root.propagate = False
-    _configured = True
 
 
 def get_logger(name: str) -> logging.Logger:
