@@ -9,13 +9,14 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   review:
-    uses: s-bidowaniec/agent-repo-template/.github/workflows/reusable-review.yml@0caa6dd985d56fc4361358f41f6fbc8676f3d2ac # v1.0.0rc13
+    uses: s-bidowaniec/agent-repo-template/.github/workflows/reusable-review.yml@3c9914e8c6aa5c3a170e29fa11c309d6944cf46a # v1.0.0rc17
     with:
-      standard-sha: 0caa6dd985d56fc4361358f41f6fbc8676f3d2ac
+      standard-sha: 3c9914e8c6aa5c3a170e29fa11c309d6944cf46a
       review-policy: model-record
     permissions:
       contents: read
