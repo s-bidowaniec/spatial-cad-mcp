@@ -4,6 +4,54 @@ The stdio server reads SMS 2DM, Wavefront OBJ and ASCII or binary STL meshes. Se
 `MCP_CAD_WORKSPACE_ROOT` to an existing directory and call `cadmesh_summary` first.
 All tool paths are relative to that workspace.
 
+## Build a constrained TIN from XYZ polylines
+
+Pass ordered hard polylines as `polylines` to `cadmesh_check_polylines` for
+read-only QA. Pass the same arguments and a new `output_name` to
+`cadmesh_constrained_tin` to publish a 2DM mesh under `outputs/`.
+
+```json
+{
+  "polylines": [
+    [[0, 0, 1], [6, 0, 1], [6, 4, 3], [0, 4, 3], [0, 0, 1]],
+    [[0, 0, 1], [3, 1, 2], [6, 4, 3]]
+  ],
+  "boundary_index": 0,
+  "output_name": "terrain.2dm"
+}
+```
+
+`boundary_index` selects a simple, explicitly closed outer polyline by its
+zero-based index. Omit it for a convex-hull footprint. With an outer ring, the
+builder keeps only inside triangles and refuses any constraint outside the ring.
+Each input segment becomes a triangle edge or a continuous chain of triangle
+edges. The builder requires at least three non-collinear XY nodes.
+
+Coincident XY positions share a node. Existing endpoints can split other hard
+segments at junctions and collinear overlaps. XY matching uses the supplied
+coordinates at floating-point precision. Enable `allow_steiner` to insert a node
+where segments cross without an existing vertex. The new Z comes from linear
+interpolation along a crossing segment. At a shared XY the spread across all
+contributing Z values must be within `z_tolerance` (default 0.000001 in input Z
+units). A source vertex supplies the output Z where one exists. If several
+source vertices share XY and agree within tolerance, the first supplies the Z.
+
+Spike QA compares each interior vertex against the Z interpolated between
+its neighbors using distance along the polyline. It also checks the seam of
+a closed line. The tool flags residuals above `spike_z_tolerance` (default
+0.05 in input Z units) over a two-segment span shorter than `spike_max_span`
+(default 2 in input XY units).
+
+Both tools return polyline, source segment, unique source vertex, constraint
+edge, and Steiner vertex counts on success. A refusal reports the first
+detected location in the MCP error message, including the zero-based source
+polyline and vertex or segment indices when applicable. QA codes are
+`E_Z_CONFLICT`, `E_STEINER_REQUIRED`, and `E_POLYLINE_SPIKE`. The builder
+also returns the output path and mesh counts. Input and output graphs are limited
+to 100,000 vertices and the intersection scan to 1,000,000 candidate segment pairs.
+The R-tree and constrained Delaunay triangulation use rstar and Spade, already
+present in the lockfile. Both crates are licensed MIT OR Apache-2.0.
+
 ## Clip a TIN to a polygon
 
 `cadmesh_clip_surface` accepts a triangulated 2.5D surface in `mesh_path`, a `polygon`
