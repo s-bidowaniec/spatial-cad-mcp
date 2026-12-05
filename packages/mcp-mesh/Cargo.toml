@@ -18,8 +18,10 @@ cad-sandbox.workspace = true
 geo = { version = "0.31", default-features = false, features = ["spade"] }
 i_overlay = "~4.0.0"
 rmcp.workspace = true
+rstar = "0.12.2"
 serde.workspace = true
 serde_json.workspace = true
+spade = "2.15.1"
 tokio.workspace = true
 
 [dev-dependencies]

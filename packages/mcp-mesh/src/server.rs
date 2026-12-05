@@ -15,6 +15,7 @@ use crate::cad3d::{
     CutPlaneReport, MeshToDxfReport, Plane3D, VolumesIntersectReport, cut_mesh_with_plane,
     export_mesh_to_dxf, overlay_volumes_and_intersect,
 };
+use crate::constrained_tin::{self, PolylineParams, PolylineReport, TinParams};
 use crate::daylight_tool::{self, DaylightParams};
 use crate::mesh::{
     BBox3D, ElevationSample, FaceQuality, MeshDiffSummary, MeshFlipReport, MeshFormat, PartSummary,
@@ -25,7 +26,8 @@ use crate::mesh::{
 use crate::profile::{Profile, ProfileParams, ProfileSample};
 use crate::surface_clip::{ClipCounts, ClipParams, clip_polygon, clip_surface};
 use cad_envelope::{
-    Envelope, ToolError, paginate, publish_output, resolve_input_file, run_envelope,
+    Envelope, ToolError, paginate, publish_output, resolve_input_file, run_blocking_envelope,
+    run_envelope,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -37,6 +39,15 @@ use std::path::Path;
 #[derive(Clone)]
 pub struct MeshServer {
     sandbox: WorkspaceSandbox,
+}
+
+#[derive(Serialize)]
+struct ConstrainedTinData {
+    #[serde(flatten)]
+    qa: PolylineReport,
+    output_path: String,
+    vertex_count: usize,
+    triangle_count: usize,
 }
 
 impl MeshServer {
@@ -570,6 +581,69 @@ impl MeshServer {
                 Some(meta),
             ))
         })
+    }
+
+    #[tool(
+        description = "Read-only QA of hard XYZ polylines. Reports constraint counts or the location of invalid geometry, elevation conflicts, spikes, or a required intersection node. Does not build a mesh."
+    )]
+    pub async fn cadmesh_check_polylines(
+        &self,
+        Parameters(params): Parameters<PolylineParams>,
+    ) -> Envelope {
+        run_blocking_envelope("cadmesh_check_polylines", move || {
+            Ok((constrained_tin::prepare(&params)?.report, None))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Build a constrained 2.5D TIN from hard XYZ polylines, after the same checks as cadmesh_check_polylines. Writes a new .2dm in <workspace>/outputs. Adds crossing nodes only when allowed."
+    )]
+    pub async fn cadmesh_constrained_tin(
+        &self,
+        Parameters(params): Parameters<TinParams>,
+    ) -> Envelope {
+        let sandbox = self.sandbox.clone();
+        run_blocking_envelope("cadmesh_constrained_tin", move || {
+            let extension = Path::new(&params.output_name)
+                .extension()
+                .and_then(|ext| ext.to_str());
+            if !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("2dm")) {
+                return Err(ToolError::new(
+                    "unsupported_format",
+                    "Choose a .2dm output file.",
+                ));
+            }
+            let prepared = constrained_tin::prepare(&params.lines)?;
+            let mesh = prepared.triangulate()?;
+            publish_output(&sandbox, &params.output_name, |output| {
+                write_mesh_file(&mesh, output)?;
+                let verified = load_mesh_file(output)?;
+                if verified.vertices != mesh.vertices
+                    || !verified
+                        .faces
+                        .iter()
+                        .map(|f| &f.verts)
+                        .eq(mesh.faces.iter().map(|f| &f.verts))
+                {
+                    return Err(ToolError::new(
+                        "internal_error",
+                        "The staged TIN failed its read-back check.",
+                    ));
+                }
+                Ok(())
+            })?;
+            Ok((
+                ConstrainedTinData {
+                    qa: prepared.report,
+                    output_path: format!("outputs/{}", params.output_name),
+                    vertex_count: mesh.vertices.len(),
+                    triangle_count: mesh.faces.len(),
+                },
+                None,
+            ))
+        })
+        .await
     }
 
     #[tool(
@@ -1303,7 +1377,9 @@ E4Q 1 1 2 3 4 1
         names.sort();
         let mut expected: Vec<String> = CADMESH_TOOLS.iter().map(|n| (*n).to_string()).collect();
         expected.extend([
+            "cadmesh_check_polylines".to_string(),
             "cadmesh_clip_surface".to_string(),
+            "cadmesh_constrained_tin".to_string(),
             "cadmesh_daylight_line".to_string(),
             "cadmesh_sample_profile".to_string(),
         ]);

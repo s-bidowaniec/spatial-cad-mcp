@@ -33,7 +33,8 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
    `dxf_centerline`, `dxf_labels_to_3d`, `dxf_to_gpkg`, `gis_export_bbox`, `gis_gpkg_to_dxf`,
    `hdm_export_slice`, `cadmesh_slice_bbox`,
    `cadmesh_improve_flips`, `cadmesh_cut_plane`, `cadmesh_volumes_intersect` with `output_dxf_name`,
-   `cadmesh_daylight_line` with `output_name`, `cadmesh_to_dxf`, `cadmesh_clip_surface`)
+   `cadmesh_daylight_line` with `output_name`, `cadmesh_to_dxf`, `cadmesh_clip_surface`,
+   `cadmesh_constrained_tin`)
    always write a **new** file under `<workspace>/outputs` and return a structured
    diff - inputs are never modified.
 4. All file arguments are relative to `MCP_CAD_WORKSPACE_ROOT`. `..` traversal,
@@ -60,6 +61,9 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
 | CLI | `crates/cadctl` | Rust | inspect: IFC header + entity counts (no CAD libs) |
 
 Roadmaps for the scaffold groups: [architecture.md](architecture.md).
+
+For inline XYZ polylines, start with [`cadmesh_check_polylines` before building
+a constrained TIN](../packages/mcp-mesh/README.md#build-a-constrained-tin-from-xyz-polylines).
 
 ## Commit conventions
 
