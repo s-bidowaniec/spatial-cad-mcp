@@ -77,6 +77,8 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `cadmesh_check_polylines` validates inline hard lines and reports constraint counts or a
   located refusal. `cadmesh_constrained_tin` uses the same checks, verifies all constraint
   edges in the triangulation, and publishes a staged 2DM.
+- `cadmesh_profiles_surface` publishes a single staged 2DM containing a TIN and
+  its cross-section node strings. The response reports its explicit station range and counts.
 
 ## 5. Determinism
 

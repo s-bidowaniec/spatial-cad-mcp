@@ -8,12 +8,11 @@ use cad_envelope::{
     run_envelope,
 };
 use cad_sandbox::WorkspaceSandbox;
-use rmcp::model::{JsonObject, object};
+use rmcp::model::JsonObject;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::path::Path;
-use std::sync::Arc;
 
 const TOOL: &str = "cadmesh_daylight_line";
 
@@ -43,42 +42,12 @@ pub(crate) struct DaylightParams {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct DaylightData {
+pub(crate) struct DaylightData {
     mesh_path: String,
     contact_count: usize,
     no_contact_count: usize,
     pieces: Vec<Piece>,
     output_path: Option<String>,
-}
-
-pub(crate) fn output_schema() -> Arc<JsonObject> {
-    let mut generator = schemars::SchemaGenerator::default();
-    let data = generator.subschema_for::<DaylightData>();
-    let definitions = generator.take_definitions(true);
-    object(json!({
-        "type": "object",
-        "required": ["ok", "meta"],
-        "oneOf": [
-            {"properties": {"ok": {"const": true}}, "required": ["data"]},
-            {"properties": {"ok": {"const": false}}, "required": ["error"]},
-        ],
-        "properties": {
-            "ok": {"type": "boolean"},
-            "data": data,
-            "error": {
-                "type": "object",
-                "required": ["code", "message", "retryable"],
-                "properties": {
-                    "code": {"type": "string"}, "message": {"type": "string"},
-                    "retryable": {"type": "boolean"},
-                    "hints": {"type": "array", "items": {"type": "string"}}
-                }
-            },
-            "meta": {"type": "object", "required": ["tool", "duration_ms"]},
-        },
-        "$defs": definitions,
-    }))
-    .into()
 }
 
 pub(crate) async fn call(sandbox: WorkspaceSandbox, arguments: JsonObject) -> Envelope {

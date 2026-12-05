@@ -8,7 +8,8 @@ the `ifc_`, `dxf_`, `gis_`, `hdm_` and `cadmesh_` namespaces, including the depr
 The [startup and legacy workflow tests](../tests/qualification/test_successor_stdio.py) share
 server builds with the [conversion](../tests/qualification/test_stdio.py),
 [surface](../tests/qualification/test_surface_stdio.py), and
-[daylight](../tests/qualification/test_daylight_stdio.py) tests.
+[daylight](../tests/qualification/test_daylight_stdio.py) and
+[surface reconstruction](../tests/qualification/test_profiles_surface_stdio.py) tests.
 
 The DXF slice and GeoJSON export reopen through MCP with matching entity or feature metadata,
 including coordinate bounds. The DXF slice also checks that a second write to the same output
@@ -66,7 +67,7 @@ expectations and read-back checks. The legacy column is based on source review.
 | `cad_korpus_aus_achse` | — | Gap | No alignment-driven corridor construction. |
 | `cad_deich_erzeugen` | — | Gap | No crest-line-driven dike construction. |
 | `cad_daylight` | [`cadmesh_daylight_line`](../packages/mcp-mesh/src/server.rs#L322) | Qualified for 2.5D terrain and straight slope patches | Analytic cut and fill on both sides, graded and bent start lines, a narrow ridge before a later crossing, an isolated tangent contact, terrain gaps and steps, search limits, paginated XYZ and distances, and DXF and GeoJSON exports. |
-| `cad_profiles_surface` | [`hdm_query_profiles`](../packages/mcp-hdm/src/server.rs#L189) is a related query | Gap | The HDM tool queries existing models. Legacy builds 3D rails and a surface from station/offset/Z profiles. |
+| `cad_profiles_surface` | [`cadmesh_profiles_surface`](../packages/mcp-mesh/README.md#reconstruct-a-surface-from-cross-sections) | Qualified for explicit profiles | Synthetic V-channel and asymmetric profiles verify finite coverage, source elevations, conforming seams and 3D polylines. The MCP tool takes inline inputs with a required station range and writes both geometry types as 2DM. |
 | `cad_clip_surface` | [`cadmesh_clip_surface`](../packages/mcp-mesh/src/server.rs#L578) | Qualified for polygon clipping | A concave polygon with a hole cuts a sloping TIN. The suite independently checks area, the integral of elevation over the footprint, facet elevations, and material IDs. |
 | `cad_mittellinie` | [`dxf_centerline`](../packages/mcp-dxf/src/server.rs#L606) | Partial | The current tool pairs two polylines from one DXF and writes a centerline DXF. Legacy accepts independent DXF, GeoPackage or inline inputs and offers GeoPackage and CSV output. Reviewed in source. |
 | `cad_katalog` | MCP `tools/list` | Gap | Discovery publishes tool schemas. Legacy also searches CAD intents and recommends operations and fallbacks. |

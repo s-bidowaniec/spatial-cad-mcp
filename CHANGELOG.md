@@ -49,6 +49,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `cadmesh_clip_surface` for clipping TINs to XY polygons with optional holes while
   preserving source facet elevations, and `cadmesh_sample_profile` for paginated elevations
   along polylines with explicit stationing, lateral offsets, and gaps.
+- `cadmesh_profiles_surface` reconstructs a TIN and 3D cross-section polylines in one
+  2DM from station/offset/elevation profiles over an explicit range (#60).
 - `cadmesh_daylight_line` for exact first cut and fill contact against triangulated terrain,
   with per-vertex offset distances and optional 3D DXF or GeoJSON export.
 - `dxf_to_gpkg` and `gis_gpkg_to_dxf` for XYZ point, line and polygon conversion, with DXF
