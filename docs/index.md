@@ -12,6 +12,7 @@ Agents: read [../AGENTS.md](../AGENTS.md) first.
 | Understand the structure and roadmap | [architecture.md](architecture.md) |
 | Migrate from `mesh_*` to `cadmesh_*` | [migration-v1.md](migration-v1.md) |
 | Evaluate migration from legacy `cad_*` tools | [qualification.md](qualification.md) |
+| Reconstruct a scene from photos | [photogrammetry.md](photogrammetry.md), [photogrammetry-openmvs.md](photogrammetry-openmvs.md) |
 | Pick a prefix for a tool or environment variable | [NAMESPACES.md](NAMESPACES.md) |
 | Write tests first | [tdd.md](tdd.md) |
 | Record a decision or an exception | [adr/README.md](adr/README.md) |

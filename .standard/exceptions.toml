@@ -3,8 +3,8 @@ schema_version = "repo-standard-exceptions/1"
 [[exceptions]]
 id = "E-CI"
 rules = ["STD-001.drift"]
-paths = [".github/workflows/ci.yml"]
-rationale = "ci.yml keeps the repository's own jobs (pinned, locked, gitleaks and quality gate added) instead of the standard caller."
+paths = [".github/workflows/ci.yml", "justfile"]
+rationale = "ci.yml keeps the repository's own jobs (pinned, locked, gitleaks and quality gate added) instead of the standard caller. The local just check runs the same gates until the shared recipes are adopted."
 issue = "#18"
 adr = "docs/adr/0001-standard-adoption-exceptions.md"
 owner = "s-bidowaniec"
@@ -12,7 +12,7 @@ approval = "pending owner review of PR #15"
 start = "2026-12-02"
 expiry = "2027-01-31"
 compensating_check = "quality / gate and standard / conformance run on every PR."
-removal_criteria = "ci.yml equals the rendered standard caller and the reusable Python and Rust workflows run green."
+removal_criteria = "ci.yml and justfile match the rendered standard files, and the reusable Python and Rust workflows and just check run green."
 
 [[exceptions]]
 id = "E-RUST"
@@ -45,7 +45,7 @@ removal_criteria = "Strict mypy passes or findings are baselined, and developmen
 [[exceptions]]
 id = "E-TOOLS"
 rules = ["STD-001.managed-missing", "STD-010.missing-file"]
-paths = [".pre-commit-config.yaml", "justfile", "scripts/setup_labels.py"]
+paths = [".pre-commit-config.yaml", "scripts/setup_labels.py"]
 rationale = "These files need repo-standard as a locked development dependency, the shared just recipes, or a Ruff selection that this repository does not use yet."
 issue = "#18"
 adr = "docs/adr/0001-standard-adoption-exceptions.md"
