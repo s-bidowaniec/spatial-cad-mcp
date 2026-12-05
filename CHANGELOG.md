@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 
+- `cad-photogrammetry` CLI for photo metadata grouping and CPU sparse, alignment and dense
+  phases with external COLMAP/OpenMVS executables, isolated outputs and stage receipts.
+
 - `gis_inspect_template` for read-only PDF layout inspection with paginated neutral
   `layout-template/1` records and source-linked diagnostics.
 - `gis_convert_template` for editable QGIS templates with relocatable assets,

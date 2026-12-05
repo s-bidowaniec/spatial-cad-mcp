@@ -1,0 +1,14 @@
+[project]
+name = "cad-photogrammetry"
+version = "0.1.0"
+description = "CPU photogrammetry orchestration for COLMAP and OpenMVS."
+requires-python = ">=3.11"
+license = "GPL-3.0-only"
+dependencies = ["jsonschema>=4.25,<5", "mcp-cad-core"]
+
+[project.scripts]
+cad-photogrammetry = "cad_photogrammetry.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

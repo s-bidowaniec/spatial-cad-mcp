@@ -20,13 +20,14 @@ Standard: **repo-standard/1.0.0rc18**, runtime contract **platform-contract/1** 
 
 | Task | Command |
 | --- | --- |
+| CI-equivalent local checks | `just check` |
 | Python setup | `uv sync --all-packages` |
 | Python checks | `uv run pytest` and `uv run ruff check . && uv run ruff format --check .` |
 | Rust checks | `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` |
 | Inspect an IFC file | `cargo run -p cadctl -- inspect path/to/model.ifc --top 10` |
 | Standard conformance | `uvx --from git+https://github.com/s-bidowaniec/agent-repo-template@v1.0.0rc18 repo-standard check` |
 
-The shared `just` recipes of the standard are not adopted yet (see the exceptions). Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
+The local `just check` runs the existing CI gates pending adoption of the shared recipes (see the exceptions). Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
 
 ## Rules
 
@@ -49,6 +50,7 @@ Code, tests and synthetic fixtures only. Never copy real project data, client na
 | Path | What |
 | --- | --- |
 | `packages/mcp-ifc`, `shared/` | Python servers and shared core (uv workspace) |
+| `packages/cad-photogrammetry` | Python CLI for CPU photogrammetry |
 | `packages/mcp-dxf`, `mcp-gis`, `mcp-hdm`, `mcp-mesh` | Rust MCP servers (`cadmesh_` for mesh) |
 | `crates/cad-envelope`, `cad-sandbox`, `cadctl` | Shared envelope, sandbox and CLI |
 | `docs/` | Guide, security, design, standard documents, ADRs |

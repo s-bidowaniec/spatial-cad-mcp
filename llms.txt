@@ -19,6 +19,8 @@ Start with AGENTS.md.
 - [docs/index.md](docs/index.md): task-to-document map
 - [docs/layout-template.md](docs/layout-template.md): CAD layout template
 - [docs/qualification.md](docs/qualification.md): stdio qualification and legacy parity
+- [docs/photogrammetry.md](docs/photogrammetry.md): CPU COLMAP/OpenMVS CLI and legacy migration
+- [docs/photogrammetry-openmvs.md](docs/photogrammetry-openmvs.md): external CPU OpenMVS build notes
 
 ## Process
 
