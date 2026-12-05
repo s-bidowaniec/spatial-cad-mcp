@@ -93,7 +93,7 @@ fn load_csv(path: &Path) -> Result<Mesh, ToolError> {
     let mut header = String::new();
     input.read_line(&mut header).map_err(csv_error)?;
     input.rewind().map_err(csv_error)?;
-    let delimiter = [b';', b'\t', b',']
+    let delimiter = (*b";\t,")
         .into_iter()
         .max_by_key(|&separator| header.bytes().filter(|&b| b == separator).count())
         .unwrap_or(b',');
@@ -377,7 +377,13 @@ fn load_raster(path: &Path, suffix: &str) -> Result<Mesh, ToolError> {
         for col in 0..width.saturating_sub(1) {
             let nw = row * width + col;
             let [a, b, c, d] = [nw, nw + 1, nw + width, nw + width + 1].map(|index| ids[index]);
-            for triangle in [[a, c, d], [a, d, b]] {
+            // Keep the NW–SE diagonal unless it would discard the three valid corners.
+            let triangles = if a.is_some() && d.is_some() {
+                [[a, c, d], [a, d, b]]
+            } else {
+                [[a, c, b], [b, c, d]]
+            };
+            for triangle in triangles {
                 if let [Some(a), Some(b), Some(c)] = triangle {
                     faces.push(Face {
                         id: faces.len() as i64 + 1,
