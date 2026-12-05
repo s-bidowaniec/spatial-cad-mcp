@@ -72,6 +72,11 @@ and pagination.
 
 ## Verification
 
+`test_constrained_tin_stdio.py` checks hard edge incidence and original XYZ after reopening
+2DM from irregular polylines within a concave boundary. It also exercises source junctions,
+overlap and crossing Z conflicts, explicit permission to insert a crossing node, and
+refusals for spikes, collinear inputs, and constraints outside the footprint.
+
 Run the suite with `uv run pytest tests/qualification`. It requires Cargo to build the four
 Rust binaries. The [repository checks](../AGENTS.md#commands) also run the suite as part of
 `uv run pytest`.

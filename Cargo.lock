@@ -1097,8 +1097,10 @@ dependencies = [
  "geo",
  "i_overlay",
  "rmcp",
+ "rstar",
  "serde",
  "serde_json",
+ "spade",
  "tokio",
 ]
 

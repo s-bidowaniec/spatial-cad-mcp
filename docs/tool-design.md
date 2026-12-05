@@ -69,6 +69,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `cadmesh_clip_surface` publishes a staged TIN and reports before/after vertex and face
   counts plus kept, cut, and discarded source faces. `cadmesh_sample_profile` reads a
   surface and returns a paginated table with explicit null elevations at gaps.
+- `cadmesh_check_polylines` validates inline hard lines and reports constraint counts or a
+  located refusal. `cadmesh_constrained_tin` uses the same checks, verifies all constraint
+  edges in the triangulation, and publishes a staged 2DM.
 
 ## 5. Determinism
 

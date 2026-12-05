@@ -5,6 +5,21 @@
       "exit": 5,
       "retryable": true,
       "meaning": "A public location service could not be reached or returned an unusable response."
+    },
+    "E_POLYLINE_SPIKE": {
+      "exit": 4,
+      "retryable": false,
+      "meaning": "A polyline vertex exceeds the allowed elevation residual across a short span."
+    },
+    "E_STEINER_REQUIRED": {
+      "exit": 4,
+      "retryable": false,
+      "meaning": "A hard segment intersection requires a new node and the caller did not allow it."
+    },
+    "E_Z_CONFLICT": {
+      "exit": 4,
+      "retryable": false,
+      "meaning": "Elevations at the same XY position disagree beyond the supplied tolerance."
     }
   }
 }
