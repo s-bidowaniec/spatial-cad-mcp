@@ -14,6 +14,7 @@ from pypdfium2 import raw
 
 from .forms import UnsupportedClip, optional_layers, rectangular_clip
 from .geometry import (
+    MAX_PATH_SEGMENTS,
     MM_PER_PT,
     Box,
     PageSpace,
@@ -47,6 +48,7 @@ MAX_SWATCH_MM = 20
 MAX_TEXT_BYTES = 2_048
 MAX_FONT_NAME_BYTES_WITH_NUL = 301
 MAX_OMITTED_DIAGNOSTICS = 50
+MAX_DRAWING_PATH_SEGMENTS = 1_024
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class InspectionOptions:
 
     measure_ink: bool = True
     include_text_quads: bool = False
+    drawing_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,7 +157,7 @@ def ink_fraction(page: pdfium.PdfPage) -> float:
 class PageInspection:
     """Collect records for one PDF page in paint order."""
 
-    def __init__(self, number: int, space: PageSpace) -> None:
+    def __init__(self, number: int, space: PageSpace, *, drawing_only: bool = False) -> None:
         self.number = number
         self.id = f"page-{number}"
         self.space = space
@@ -164,6 +167,7 @@ class PageInspection:
         self.diagnostics: list[Diagnostic] = []
         self.edges: list[Segment] = []
         self.object_count = 0
+        self.drawing_only = drawing_only
 
     def item_id(self, index: ObjectPath) -> str:
         """Build an item identifier from its page and object path."""
@@ -219,7 +223,8 @@ class PageInspection:
         stroke = color(obj, fill=False) if stroke_on.value else None
         if fill is None and stroke is None:
             return False
-        commands = path_commands(obj, self.space, matrix)
+        max_segments = MAX_DRAWING_PATH_SEGMENTS if self.drawing_only else MAX_PATH_SEGMENTS
+        commands = path_commands(obj, self.space, matrix, max_segments=max_segments)
         if not commands or not any(command["points_mm"] for command in commands):
             self.unsupported(
                 index, "unsupported_path", "Path exceeds the segment limit or is invalid."
@@ -286,7 +291,7 @@ class PageInspection:
                 )
         if raw.FPDFPageObj_GetDashCount(obj) > 0:
             self.unsupported(index, "unsupported_dash", "Dashed stroke pattern was omitted.")
-        else:
+        elif not self.drawing_only:
             self.edges.extend(
                 edge for edge in edges if edge[0][0] == edge[1][0] or edge[0][1] == edge[1][1]
             )
@@ -460,6 +465,9 @@ class PageInspection:
 
     def observe(self, obj, index, matrix, parent, clip, roles) -> None:
         """Classify an object and record the result or a diagnostic."""
+        if self.drawing_only and isinstance(obj, pdfium.PdfImage):
+            self.unsupported(index, "unsupported_image", "Raster image was omitted.")
+            return
         left, bottom, right, top = obj.get_bounds()
         box = bbox(
             self.space.point(*parent.on_point(x, y))
@@ -530,6 +538,18 @@ class PageInspection:
                 item_id,
             )
 
+    def finish(self, page: pdfium.PdfPage) -> None:
+        """Complete the inventory and report skipped annotations."""
+        if not self.drawing_only:
+            self.add_cells()
+        if raw.FPDFPage_GetAnnotCount(page):
+            self.diagnostic(
+                "unsupported_annotation",
+                "Interactive annotations and their actions were omitted.",
+                self.provenance(None, "unsupported"),
+                self.id,
+            )
+
 
 def inspect_page(
     page: pdfium.PdfPage,
@@ -544,7 +564,7 @@ def inspect_page(
     space = PageSpace(page.get_bbox(), page.get_rotation(), float(metadata.user_unit))
     if not isfinite(space.user_unit) or space.user_unit <= 0 or min(page.get_size()) <= 0:
         raise ValueError("Invalid page size or UserUnit.")
-    inspection = PageInspection(number, space)
+    inspection = PageInspection(number, space, drawing_only=options.drawing_only)
     if raw.FPDFPage_CountObjects(page) > MAX_OBJECTS:
         raise LimitExceeded
     with closing(page.get_textpage()) as text:
@@ -555,14 +575,7 @@ def inspect_page(
             item["z_order"] = z_order
             item.pop("_text_quad_mm", None)
             item.pop("_space_only", None)
-    inspection.add_cells()
-    if raw.FPDFPage_GetAnnotCount(page):
-        inspection.diagnostic(
-            "unsupported_annotation",
-            "Interactive annotations and their actions were omitted.",
-            inspection.provenance(None, "unsupported"),
-            inspection.id,
-        )
+    inspection.finish(page)
     items = inspection.items if window is None else inspection.items[window.start : window.stop]
     visible_ids = {item["id"] for item in items} | {inspection.id}
     merged_targets = {key: item["id"] for item in items for key in item.get("source_item_ids", ())}

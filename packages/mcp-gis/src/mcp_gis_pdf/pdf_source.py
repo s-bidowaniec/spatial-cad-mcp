@@ -7,17 +7,25 @@ from io import BytesIO
 import pypdfium2 as pdfium
 from pypdf import PdfReader
 
-from .inspect import LimitExceeded, inspect_page
+from .inspect import InspectionOptions, LimitExceeded, inspect_page
 
 MAX_PDF_BYTES = 32 * 1024 * 1024
 MAX_PDF_PAGES = 32
+DEFAULT_OPTIONS = InspectionOptions()
 
 
 class MissingPage(Exception):
     """The requested page is absent."""
 
 
-def inspect_pdf(data: bytes, path: str, number: int, window: range | None = None) -> dict:
+def inspect_pdf(
+    data: bytes,
+    path: str,
+    number: int,
+    window: range | None = None,
+    *,
+    options: InspectionOptions = DEFAULT_OPTIONS,
+) -> dict:
     """Open and inspect one page of a bounded PDF input."""
     if len(data) > MAX_PDF_BYTES:
         raise LimitExceeded
@@ -41,4 +49,6 @@ def inspect_pdf(data: bytes, path: str, number: int, window: range | None = None
             },
         }
         with closing(document[number - 1]) as page:
-            return inspect_page(page, metadata.pages[number - 1], source, number, window)
+            return inspect_page(
+                page, metadata.pages[number - 1], source, number, window, options=options
+            )

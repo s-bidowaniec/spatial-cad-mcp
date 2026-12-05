@@ -17,7 +17,7 @@ use crate::dataset::{
 use crate::layout_adjust::{AdjustElementParams, ListElementsParams, adjust_element, list_elements};
 use crate::layout_diff::{DiffTemplateParams, diff_template};
 use crate::location::{LocationParams, lookup};
-use crate::pdf::{InspectTemplateParams, inspect_template};
+use crate::pdf::{ExtractParams, InspectTemplateParams, extract_pdf, inspect_template};
 use crate::qpt::{ConvertTemplateParams, convert_template};
 use cad_envelope::{
     Envelope, MAX_VALUE_CHARS, ToolError, paginate, publish_output, resolve_input_file,
@@ -232,6 +232,13 @@ impl GisServer {
         Parameters(params): Parameters<InspectTemplateParams>,
     ) -> Envelope {
         inspect_template(&self.sandbox, params).await
+    }
+
+    #[tool(
+        description = "Read-only extraction of a vector drawing from one PDF page. Returns page size, counts, styled paths, frame candidates, positioned text, and optional two-point scale in a paginated JSON report. Use gis_inspect_template for editable layout candidates."
+    )]
+    pub async fn gis_pdf_extract(&self, Parameters(params): Parameters<ExtractParams>) -> Envelope {
+        extract_pdf(&self.sandbox, params).await
     }
 
     #[tool(
