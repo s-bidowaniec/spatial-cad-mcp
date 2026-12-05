@@ -1060,6 +1060,7 @@ dependencies = [
  "cad-envelope",
  "cad-sandbox",
  "chrono",
+ "clap",
  "gdal",
  "reqwest",
  "rmcp",

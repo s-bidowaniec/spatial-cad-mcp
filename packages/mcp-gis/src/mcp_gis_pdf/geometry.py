@@ -100,11 +100,15 @@ def rectangle_commands(box: Box) -> list[Command]:
 
 
 def path_commands(
-    obj: pdfium.PdfObject, space: PageSpace, matrix: pdfium.PdfMatrix
+    obj: pdfium.PdfObject,
+    space: PageSpace,
+    matrix: pdfium.PdfMatrix,
+    *,
+    max_segments: int = MAX_PATH_SEGMENTS,
 ) -> list[Command] | None:
     """Read and convert the path segments of a PDF object."""
     count = raw.FPDFPath_CountSegments(obj)
-    if not 0 < count <= MAX_PATH_SEGMENTS:
+    if not 0 < count <= max_segments:
         return None
     return decode_segments(
         (raw.FPDFPath_GetPathSegment(obj, index) for index in range(count)), space, matrix

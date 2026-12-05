@@ -2,6 +2,57 @@
 
 The tool index and workspace setup are in the [agent guide](../../docs/agent-guide.md).
 
+## PDF drawings
+
+`gis_pdf_extract` reads one selected page of a vector PDF. Use the same operation
+from the command line with `mcp-gis pdf-extract`. Both require a workspace-relative
+PDF path, `MCP_CAD_WORKSPACE_ROOT`, and the [optional PDF worker](../../docs/layout-template.md#run-the-inspector).
+
+```sh
+mcp-gis pdf-extract section.pdf --page 1 --scale 20 100 120 100 5
+```
+
+Pass the same settings to MCP.
+
+```json
+{
+  "pdf_path": "section.pdf",
+  "page": 1,
+  "scale": {"page_points_mm": [[20, 100], [120, 100]], "real_distance_m": 5}
+}
+```
+
+The success envelope includes `data.page` (one-based), `page_count`, `size_mm`
+(`[width, height]`), totals by kind in `counts`, `diagnostic_counts`, optional
+`scale`, and `items` in paint order. Use `meta.pagination.next_offset` to fetch
+the next slice and compare `source_sha256` across calls to detect input changes.
+`limit` defaults to 50 and is capped at 200. `offset` defaults to 0.
+The CLI prints the envelope on stdout and exits nonzero on errors.
+
+- Coordinates use the displayed page's top-left origin and millimetres. `box_mm`
+  is `[x, y, width, height]`. Positive `rotation_deg` is clockwise on the page.
+- Each `line`, `polyline`, `frame` or `path` carries a command sequence in `path`.
+  `M` moves, `L` draws a segment, `C` draws a cubic Bézier (two controls followed
+  by its endpoint), and `Z` closes the subpath. Each command carries `points_mm`.
+  Stroke and fill colours use sRGB components and alpha in `[0, 1]`. Stroke width
+  is `stroke.width_mm` when available. Frames are candidates inferred from
+  individual stroked, unfilled, axis-aligned rectangular paths.
+- Each `text` item includes decoded `text.literal` and `text.baseline_mm`.
+  `layers` carries source PDF optional-content names when present.
+- Scale uses one known real distance and two distinct points in the returned page
+  coordinates. The example yields a `denominator` of 50 (1:50) and
+  `meters_per_mm` of 0.05. Item coordinates remain in page millimetres.
+  `scale` is null when omitted.
+
+The worker supports machine-generated vector PDFs. It skips raster images and
+reports omissions and approximations in `diagnostic_counts`, including complex
+clipping and oversized paths. Crop-crossing paths can extend beyond the page bounds.
+Limits include 32 MiB per PDF, 32 document pages, 2,000 objects per selected page,
+1,024 segments per path and 2 MiB per reply. For an oversized reply, lower
+`limit`. Drawing and layout inspection use the [same PDF dependencies](../../docs/layout-template.md#dependency-and-distribution-choice).
+The CLI uses the workspace's existing [Clap dependency](https://github.com/clap-rs/clap#clap)
+under MIT or Apache-2.0.
+
 ## PDF layouts
 
 Use the read-only `gis_inspect_template` tool for printed appearance, geometry and
