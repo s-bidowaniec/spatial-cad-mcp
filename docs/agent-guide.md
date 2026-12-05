@@ -33,7 +33,7 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
    `dxf_centerline`, `dxf_labels_to_3d`, `dxf_to_gpkg`, `gis_export_bbox`, `gis_gpkg_to_dxf`,
    `hdm_export_slice`, `cadmesh_slice_bbox`,
    `cadmesh_improve_flips`, `cadmesh_cut_plane`, `cadmesh_volumes_intersect` with `output_dxf_name`,
-   `cadmesh_daylight_line` with `output_name`, `cadmesh_to_dxf`, `cadmesh_clip_surface`)
+   `cadmesh_daylight_line` with `output_name`, `cadmesh_to_dxf`, `cadmesh_clip_surface`, `cadmesh_profiles_surface`)
    always write a **new** file under `<workspace>/outputs` and return a structured
    diff - inputs are never modified.
 4. All file arguments are relative to `MCP_CAD_WORKSPACE_ROOT`. `..` traversal,
@@ -56,7 +56,7 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
 | GIS | `packages/mcp-gis` | Rust (rusqlite + rmcp), optional Python PDF and QGIS workers | **gis_summary**, **gis_admin_lookup**, **gis_cadastre_lookup**, **gis_extract_schema**, **gis_query_features**, **gis_query_point**, **gis_export_bbox**, [**gis_gpkg_to_dxf**](../packages/mcp-gis/README.md), [**gis_inspect_template**](layout-template.md#run-the-inspector), [**gis_convert_template**](layout-template.md#generate-an-editable-qgis-template), [**gis_diff_template**](layout-template.md#compare-a-layout-with-a-reference-pdf), [**gis_list_elements**, **gis_adjust_element**](layout-template.md#adjust-elements-and-compare-revisions) |
 | HDM | `packages/mcp-hdm` | Rust (pure Rust + rmcp) | **hdm_summary**, **hdm_query_timeseries**, **hdm_query_profiles**, **hdm_export_slice** |
 | PDF drawing | `packages/mcp-gis` | Rust + Python PDF worker | [**gis_pdf_extract**](../packages/mcp-gis/README.md#pdf-drawings), `mcp-gis pdf-extract` |
-| cadmesh | `packages/mcp-mesh` | Rust (pure Rust + rmcp) | **cadmesh_summary**, **cadmesh_query_parts**, **cadmesh_query_quality**, **cadmesh_sample_elevation**, **cadmesh_section_line**, **cadmesh_diff**, **cadmesh_slice_bbox**, **cadmesh_improve_flips**, **cadmesh_cut_plane**, **cadmesh_volumes_intersect**, **cadmesh_to_dxf**, [**cadmesh_clip_surface**, **cadmesh_sample_profile**](../packages/mcp-mesh/README.md), [**cadmesh_daylight_line**](../packages/mcp-mesh/README.md#slope-daylight-lines) |
+| cadmesh | `packages/mcp-mesh` | Rust (pure Rust + rmcp) | **cadmesh_summary**, **cadmesh_query_parts**, **cadmesh_query_quality**, **cadmesh_sample_elevation**, **cadmesh_section_line**, **cadmesh_diff**, **cadmesh_slice_bbox**, **cadmesh_improve_flips**, **cadmesh_cut_plane**, **cadmesh_volumes_intersect**, **cadmesh_to_dxf**, [**cadmesh_clip_surface**, **cadmesh_sample_profile**, **cadmesh_profiles_surface**](../packages/mcp-mesh/README.md), [**cadmesh_daylight_line**](../packages/mcp-mesh/README.md#slope-daylight-lines) |
 | CLI | `crates/cadctl` | Rust | inspect: IFC header + entity counts (no CAD libs) |
 
 Roadmaps for the scaffold groups: [architecture.md](architecture.md).

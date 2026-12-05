@@ -8,6 +8,8 @@ mod daylight;
 mod daylight_tool;
 mod mesh;
 mod profile;
+mod profiles_surface;
+mod profiles_surface_tool;
 mod server;
 mod surface_clip;
 

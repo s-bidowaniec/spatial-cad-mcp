@@ -69,6 +69,8 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `cadmesh_clip_surface` publishes a staged TIN and reports before/after vertex and face
   counts plus kept, cut, and discarded source faces. `cadmesh_sample_profile` reads a
   surface and returns a paginated table with explicit null elevations at gaps.
+- `cadmesh_profiles_surface` publishes a single staged 2DM containing a TIN and
+  its cross-section node strings. The response reports its explicit station range and counts.
 
 ## 5. Determinism
 

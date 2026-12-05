@@ -4,6 +4,8 @@
 use cad_envelope::ToolError;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::ops::Range;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1122,6 +1124,15 @@ pub fn sample_section_line(
 
 /// Write a `Mesh` to a `.2dm` or `.obj` file.
 pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), ToolError> {
+    write_mesh_file_with_sections(mesh, &[], output_path)
+}
+
+/// Write a mesh and, for 2DM output, polylines referencing contiguous node ranges.
+pub(crate) fn write_mesh_file_with_sections(
+    mesh: &Mesh,
+    sections: &[Range<usize>],
+    output_path: &Path,
+) -> Result<(), ToolError> {
     let ext = output_path
         .extension()
         .and_then(|e| e.to_str())
@@ -1161,6 +1172,9 @@ pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), Too
                 ));
             }
         }
+        for section in sections {
+            write_2dm_nodestring(&mut out, section.clone());
+        }
     } else {
         out.push_str("# Exported by spatial-cad-mcp (mcp-mesh)\n");
         for v in &mesh.vertices {
@@ -1184,6 +1198,23 @@ pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), Too
         ToolError::new("internal_error", format!("Failed writing mesh output: {e}"))
     })?;
     Ok(())
+}
+
+fn write_2dm_nodestring(out: &mut String, ids: Range<usize>) {
+    let end = ids.end;
+    for (index, id) in ids.enumerate() {
+        if index % 10 == 0 {
+            out.push_str("NS");
+        }
+        if id + 1 == end {
+            let _ = writeln!(out, " -{}", id + 1);
+        } else {
+            let _ = write!(out, " {}", id + 1);
+            if index % 10 == 9 {
+                out.push('\n');
+            }
+        }
+    }
 }
 
 /// Slice a mesh by 2D XY bbox `[min_x, min_y, max_x, max_y]`, compacting
