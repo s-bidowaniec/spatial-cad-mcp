@@ -1,5 +1,10 @@
 # DXF server
 
+`dxf_summary`, layer and entity queries, and text extraction read ASCII and binary
+DXF, including pre-R13 single-byte group codes. Both encodings share the same drawing
+units, extent and elevation audit logic. Malformed or truncated binary data returns
+`cannot_open_dxf`.
+
 The tool index and workspace setup are in the [agent guide](../../docs/agent-guide.md).
 
 ## GeoPackage conversion

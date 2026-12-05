@@ -24,10 +24,10 @@ being **another LLM agent** rather than a human at a GUI. Consequences:
 | --- | --- | --- |
 | IFC inspection/validation (mvp) | Python + ifcopenshell | ifcopenshell is the reference IFC library; no comparable Rust ecosystem exists yet |
 | Shared core (sandbox/envelopes/pagination/logging) | Python | ships with all Python servers |
-| DXF server (mvp) | Rust + rmcp | pure-Rust streaming ASCII DXF parser with LibreDWG crease repair, Z=0 audit, layer/entity/text queries, lossless slice export, `3DFACE->mesh`, 3D centreline, and elevation-labels to 3D |
+| DXF server (mvp) | Rust + rmcp | pure-Rust ASCII and binary DXF parser with LibreDWG crease repair, Z=0 audit, layer/entity/text queries, lossless slice export, `3DFACE->mesh`, 3D centreline, and elevation-labels to 3D |
 | GIS server (mvp) | Rust + rmcp | GeoPackage via `rusqlite` + WKB decoder, GeoJSON natively, CRS sanity checks, point-in-polygon/radius queries, bbox GeoJSON export, and public location lookups via GDAL/PROJ/GEOS |
 | Hydrodynamic server (mvp) | Rust + rmcp | pure-Rust TELEMAC Selafin (`.slf`/`.res`), EPA SWMM (`.inp`), and SMS `.2dm` with time series, profiles, and CSV export; HEC-RAS HDF / Delft3D netCDF on roadmap |
-| Mesh server (mvp) | Rust + rmcp | pure-Rust `.2dm`/`.obj`/`.stl` loader with edge-incidence topology, watertightness, element QA, elevation/section sampling, mesh diff, greedy diagonal-flip grading, plane cutting, exact cut/fill volumes & zero-lines, DXF export, and bbox slicing |
+| Mesh server (mvp) | Rust + rmcp, GDAL for rasters | `.2dm`/`.obj`/`.stl` topology and element QA, elevation and section sampling, mesh diff, diagonal-flip grading, plane cutting and terrain overlay, XYZ CSV and DXF triangulation, DXF export, and bbox slicing |
 | Envelopes & Sandbox (Rust) | Rust (`cad-envelope`, `cad-sandbox`) | identical envelope/pagination/sandbox rules to `mcp_cad_core`, shared by all Rust binaries |
 | CLI (`cadctl`) | Rust | streaming IFC header/counts inspection with zero CAD dependencies |
 
@@ -65,6 +65,6 @@ the `safe_tool` decorator converts them into envelopes and logs details to stder
 - mcp-dxf: 2D-to-3D polyline draping onto mesh surfaces (`dxf_drape_mesh`), block/INSERT expansion.
 - mcp-gis: Shapefile / FlatGeobuf / GeoTIFF raster summary & clip support.
 - mcp-hdm: HEC-RAS HDF and Delft3D netCDF readers.
-- mcp-mesh: glTF/GLB support, spatial-index acceleration for multi-million-face meshes, constrained Delaunay triangulation.
+- mcp-mesh: glTF/GLB support, spatial-index acceleration across additional operations.
 - `cadctl`: multi-format quick inspect across DXF, mesh, GIS, and HDM files.
 - Shared JSON Schema for the envelope in both ecosystems for client-side validation.

@@ -23,6 +23,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   phases with external COLMAP/OpenMVS executables, isolated outputs and stage receipts.
   Output QA rejects missing, empty or linked required artifacts with `E_QA_FAIL`.
 
+- `cadmesh_summary` reports usable terrain facet counts and bounds and projected XY area.
+- `cadmesh_cut_plane` accepts XYZ CSV, standalone north-up rasters and DXF terrain,
+  supports report-only previews, and can require a nonempty cut.
+- `cadmesh_volumes_intersect` accepts the same terrain sources, reports total and
+  exclusive footprint areas, and can export CSV or require positive-area overlap.
+- `dxf_summary` and drawing queries accept binary DXF.
 - `gis_inspect_template` for read-only PDF layout inspection with paginated neutral
   `layout-template/1` records and source-linked diagnostics.
 - `gis_convert_template` for editable QGIS templates with relocatable assets,
@@ -54,6 +60,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `cadmesh_volumes_intersect` traces the rim of equal-height regions in its zero-line
+  output while preserving the reported volume quantities.
 - PDF layout conversion accepts a full selected PDF page directly. It groups
   adjacent glyphs into editable QGIS labels with their observed weight and style,
   aligns labels to the printed baseline, and replaces XML 1.0-forbidden label

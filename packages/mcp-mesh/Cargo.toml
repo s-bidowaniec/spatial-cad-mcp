@@ -15,8 +15,11 @@ path = "src/main.rs"
 anyhow.workspace = true
 cad-envelope.workspace = true
 cad-sandbox.workspace = true
+csv = "1.4"
+gdal = "0.19"
 geo = { version = "0.31", default-features = false, features = ["spade"] }
 i_overlay = "~4.0.0"
+mcp-dxf = { path = "../mcp-dxf" }
 rmcp.workspace = true
 rstar = "0.12.2"
 serde.workspace = true

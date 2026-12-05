@@ -52,6 +52,49 @@ to 100,000 vertices and the intersection scan to 1,000,000 candidate segment pai
 The R-tree and constrained Delaunay triangulation use rstar and Spade, already
 present in the lockfile. Both crates are licensed MIT OR Apache-2.0.
 
+## Inspect and cut terrain
+
+`cadmesh_summary` retains whole-mesh counts, bounds, 3D face area, and topology. Its
+`terrain` object reports the projected XY area, number of usable triangles, and vertex
+count and XYZ bounds over those triangles. Quads contribute two triangles when both are
+usable. Isolated vertices and facets with degenerate XY projection do not contribute.
+
+`cadmesh_summary`, `cadmesh_cut_plane`, and `cadmesh_volumes_intersect` also accept:
+
+- XYZ CSV with columns `x`, `y`, and `z` in any order, with comma, semicolon, or tab
+  delimiters. Semicolon and tab files can use decimal commas. The tool builds a TIN
+  over the convex hull.
+- ASCII or binary DXF with `3DFACE`, triangular or quadrilateral `MESH` and `POLYFACE`
+  facets. If the selected geometry has no faces, points and 3D breaklines define a
+  constrained TIN over the convex hull. Conflicting elevations at a common XY are
+  refused. Use `source_layer` for cuts or `surface_a_layer` and `surface_b_layer` for
+  comparisons to select exact DXF layer names case-insensitively.
+- Standalone north-up GeoTIFF (`.tif`, `.tiff`) or Esri ASCII grid (`.asc`). The
+  first band's cell centers define the terrain. Triangles touching a NoData cell or
+  invalid mask cell are omitted. Each input is limited to 128 MiB and 4,000,000 cells.
+  Raster support uses the same GDAL dependency as the GIS server.
+
+For `cadmesh_cut_plane`, supply `z_level`, `origin` with `normal`, or three plane
+`points`. Omit `output_name` to preview counts and length without writing a file.
+Set `require_nonempty: true` to return `invalid_input` for a miss or isolated point
+contact. With the default `false`, a missed cut reports zero lines and publishes an
+empty DXF if an output name was supplied.
+
+## Compare surfaces
+
+`cadmesh_volumes_intersect` takes two surfaces with nonoverlapping facet interiors
+within each input. A is the baseline and B is the comparison. The report includes
+`surface_a_area` and `surface_b_area` in projected square units, `exclusive_a_area`
+and `exclusive_b_area` outside the common footprint, and cut, fill and net quantities.
+Edge-only contact has zero common area. Set `require_overlap: true` to return
+`invalid_input` without publishing files when there is no positive-area overlap.
+
+Set `output_csv_name` for a single row with the same fields as the report and
+`output_dxf_name` for the zero-line geometry. The DXF includes the shared rim of
+overlap pieces classified as equal under `height_tolerance`, at surface A's
+elevation, where they border unequal pieces. This tracing tolerance leaves the
+volume integration unchanged. All output names must be distinct and new.
+
 ## Clip a TIN to a polygon
 
 `cadmesh_clip_surface` accepts a triangulated 2.5D surface in `mesh_path`, a `polygon`
