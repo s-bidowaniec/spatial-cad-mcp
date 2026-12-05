@@ -9,6 +9,7 @@ mod daylight_tool;
 mod mesh;
 mod profile;
 mod server;
+mod solid;
 mod surface_clip;
 
 use anyhow::Result;

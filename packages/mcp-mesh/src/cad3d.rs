@@ -425,7 +425,12 @@ fn build_tri25d(mesh: &Mesh, origin: [f64; 3]) -> Vec<Tri25D> {
 }
 
 /// Sutherland-Hodgman clip of a convex 2D polygon against a CCW half-plane (edge a -> b).
-fn clip_poly_edge(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
+pub(crate) fn clip_poly_edge(
+    poly: &[[f64; 2]],
+    a: [f64; 2],
+    b: [f64; 2],
+    tolerance: f64,
+) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     let n = poly.len();
     if n == 0 {
@@ -440,14 +445,14 @@ fn clip_poly_edge(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> 
         let nxt = poly[(i + 1) % n];
         let sc = side(cur);
         let sn = side(nxt);
-        let in_c = sc >= -1e-12;
-        let in_n = sn >= -1e-12;
+        let in_c = sc >= -tolerance;
+        let in_n = sn >= -tolerance;
         if in_c {
             out.push(cur);
         }
         if in_c != in_n {
             let denom = sc - sn;
-            if denom.abs() > 1e-18 {
+            if denom.abs() > tolerance * 1e-6 {
                 let t = (sc / denom).clamp(0.0, 1.0);
                 out.push([cur[0] + t * (nxt[0] - cur[0]), cur[1] + t * (nxt[1] - cur[1])]);
             }
@@ -559,7 +564,7 @@ pub fn overlay_volumes_and_intersect(
             // Exact triangle-triangle intersection in 2D via Sutherland-Hodgman
             let mut poly = ta.xy.to_vec();
             for e in 0..3 {
-                poly = clip_poly_edge(&poly, tb.xy[e], tb.xy[(e + 1) % 3]);
+                poly = clip_poly_edge(&poly, tb.xy[e], tb.xy[(e + 1) % 3], 1e-12);
                 if poly.len() < 3 {
                     break;
                 }
