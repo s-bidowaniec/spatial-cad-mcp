@@ -135,3 +135,65 @@ response failures return retryable `E_EXTERNAL`.
 Building the GIS server requires GDAL 3.4+ with PROJ and GEOS (on Ubuntu,
 `libgdal-dev`). Offline tests run by default. To run public-provider smoke tests,
 use `MCP_CAD_LIVE_TESTS=1 uv run pytest -m live`.
+
+## LAS and LAZ point clouds
+
+Install the optional worker with `uv sync --locked --all-packages`. Start `mcp-gis`
+with `MCP_CAD_WORKSPACE_ROOT` set and set `MCP_CAD_LAS_PYTHON` to the Python executable
+that has `mcp-gis-las` installed. It defaults to `python3` on PATH. The worker uses
+laspy with the single-threaded lazrs backend.
+
+| MCP tool | CLI command | Result |
+| --- | --- | --- |
+| `gis_las_inspect` | `mcp-gis las-inspect source.laz` | Version, point format, exact stored and effective counts, dimensions, scale, offset, header bounds and CRS |
+| `gis_las_summary` | `mcp-gis las-summary source.laz --chunk-size 50000` | Decoded count, scaled XYZ bounds, classification and return-number histograms |
+| `gis_las_repair_header` | `mcp-gis las-repair-header legacy.las fixed.las --chunk-size 50000` | New `outputs/fixed.las`, before/after counts and versions, and the number of byte-verified records |
+
+All tools take `las_path` relative to the workspace root. Summary and repair take an
+optional `chunk_size` (default 100,000 points, with a 16 MiB cap per decoded chunk).
+Repair also requires a new plain `.las` filename as `output_name`. The CLI uses the
+same JSON envelope and exits with 0 for success, 1 for operation errors and 2 for
+workspace setup or argument errors.
+
+Inspect validates the header and declared byte ranges without decoding points. CRS metadata
+includes the original WKT and GeoTIFF projection payloads as base64, the decoded WKT, and an
+EPSG code when PROJ can identify one. LAS 1.4 uses the 64-bit extended count, including with
+legacy point formats. LAS 1.0–1.3 use the 32-bit count. LAZ inspection validates the LASzip
+chunk table and the per-chunk counts where layered LAZ stores them. The decodable count in
+older fixed-size LAZ uses the header for the final chunk's length. Run summary to decode the
+entire point stream. The reader caps the VLR and EVLR regions and encoded LAZ chunk table at
+16 MiB each, the chunk table at two million entries, a layered LAZ chunk at 64 MiB, and the
+inspection response at 2 MiB.
+
+For a saturated legacy count in uncompressed LAS, the reader derives the count from the
+exact file size after subtracting the point-data offset, provided the remaining bytes form
+whole point records and there is no internal waveform payload. Repair rewrites the count,
+return counts and bounds in a staged copy, promotes LAS 1.1–1.3 to 1.4 if the count needs
+64 bits, and compares every packed record after reopening both files. Projection records,
+point format and the coordinate transform are also checked before atomic publication.
+An existing destination returns `output_exists`. Repair refuses LAZ, files with waveform
+payloads, and LAS 1.0 repairs that would require version promotion
+(`las_repair_unsupported`). A valid count that needs no recovery returns
+`las_repair_not_needed`. Unexpected extra records return `las_count_mismatch`; partial records
+or a conflicting point record layout return `las_record_length_mismatch`. Truncated headers,
+out-of-file offsets and missing whole records return `truncated_las`. An unusable compressed
+stream or chunk table returns `invalid_laz_data`; a failed read-back comparison returns
+`las_verification_failed`.
+
+### Python point streaming
+
+Python consumers can read all attributes through the same validated reader. Each chunk
+is a laspy scale-aware record with scaled `x`, `y`, `z`, packed fields, and extra
+dimensions. For LAS 1.0 the classification byte is available as
+`points.array["raw_classification"]`, and the summary uses that byte directly.
+
+```python
+from pathlib import Path
+
+from mcp_gis_las.reader import open_cloud
+
+with Path("source.laz").open("rb") as source, open_cloud(source) as cloud:
+    print(cloud.header.point_count)
+    for points in cloud.chunks(chunk_size=50_000):
+        print(len(points), points.x.min(), points.intensity.max())
+```

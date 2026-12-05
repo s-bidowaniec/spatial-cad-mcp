@@ -1,0 +1,17 @@
+[project]
+name = "mcp-gis-las"
+version = "0.1.0"
+description = "Chunked LAS and LAZ point-cloud I/O for mcp-gis."
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "laspy[lazrs]==2.7.0",
+    "lazrs==0.8.1",
+    "mcp-cad-core",
+    "numpy>=1.26,<3",
+    "pyproj>=3.7,<4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

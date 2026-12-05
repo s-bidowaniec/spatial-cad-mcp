@@ -32,6 +32,11 @@ See the [layout contract](layout-template.md) for worker setup and limits.
 rendered candidate PDF. It returns bounded pixel and vector statistics and can
 publish a detailed JSON report and two preview images as a new output bundle.
 
+Point-cloud work starts with `gis_las_inspect` for header counts, dimensions and CRS.
+`gis_las_summary` decodes bounded chunks and reports actual bounds and attribute counts.
+`gis_las_repair_header` publishes a new LAS copy after rereading and comparing every packed
+record. See the [point-cloud contract](../packages/mcp-gis/README.md#las-and-laz-point-clouds).
+
 ## 3. Response envelope
 
 Always the same two shapes (see `mcp_cad_core.responses`):
