@@ -25,12 +25,18 @@ and WKB, including a nonuniform-Z polygon with a hole, a closed line, and a big-
 multipoint. They also verify CRS metadata, layer names, counts, and unchanged inputs.
 
 The suite checks `path_traversal`, `path_outside_workspace` and `file_not_found` on every
-summary tool. The Rust servers return `unsupported_format` for binary DXF or an unsupported
-extension. IFC returns `cannot_open_ifc` for malformed IFC. Each failure sets `isError` and
+summary tool. The Rust servers return `unsupported_format` for unsupported extensions.
+Malformed binary DXF returns `cannot_open_dxf`, and malformed IFC returns `cannot_open_ifc`.
+Each failure sets `isError` and
 supplies `structuredContent` with the same envelope as the JSON text content. The conversion
 and surface tests also cover malformed arguments, symlink escapes, and existing outputs.
 Concurrent DXF conversions or daylight exports to the same destination produce one complete
 file and one `output_exists` result.
+
+The [terrain parity cases](../tests/qualification/test_parity_stdio.py) cover usable-facet
+census and bounds, XYZ CSV cuts, NoData on a north-up raster, constrained DXF triangulation,
+empty-cut preview and refusal, the rim of equal-height regions, exclusive footprint areas,
+the exported quantities CSV, and ASCII/binary drawing summary equivalence.
 
 ## Legacy command mapping
 
@@ -45,9 +51,9 @@ expectations and read-back checks. The legacy column is based on source review.
 | --- | --- | --- | --- |
 | `cad_section` | [`cadmesh_section_line`](../packages/mcp-mesh/src/server.rs#L507), [`cadmesh_sample_profile`](../packages/mcp-mesh/src/server.rs#L546) | Partial | Verified fixed-station samples along a straight segment and along a bent axis. Legacy cuts exactly at every facet crossing along a polyline and writes DXF or CSV. |
 | `cad_sections` | [`cadmesh_section_line`](../packages/mcp-mesh/src/server.rs#L507) | Partial | Callers can sample individual segments. Legacy derives station-based perpendicular sections from a supplied alignment. |
-| `cad_cut_plane` | [`cadmesh_cut_plane`](../packages/mcp-mesh/src/server.rs#L749) | Qualified | Plane intersection and DXF read-back verified on 2DM. The MCP tool takes 2DM, OBJ or STL and can write an empty DXF for a missed cut. Legacy reports a no-hit error and also accepts surfaces from DXF, rasters and XYZ data. |
-| `cad_intersect` | [`cadmesh_volumes_intersect`](../packages/mcp-mesh/src/server.rs#L803) | Qualified | The intersection exports DXF zero-lines on request. Verified the crossing and its bounds on 2DM. Legacy supports additional surface formats and layer selection and reports an error for disjoint footprints. |
-| `cad_volumes` | [`cadmesh_volumes_intersect`](../packages/mcp-mesh/src/server.rs#L803) | Qualified | Cut, fill, net volume and common area verified on 2DM. Legacy also reports area outside the common footprint and offers CSV export. |
+| `cad_cut_plane` | [`cadmesh_cut_plane`](../packages/mcp-mesh/README.md#inspect-and-cut-terrain) | Qualified | Mesh, XYZ CSV, standalone raster and DXF terrain inputs. Reports a preview or publishes DXF. `require_nonempty` enables refusal on a miss. |
+| `cad_intersect` | [`cadmesh_volumes_intersect`](../packages/mcp-mesh/README.md#compare-surfaces) | Qualified | Optional DXF zero-lines include verified true crossings and a tolerance-band rim. `require_overlap` enables refusal on disjoint or edge-only footprints. |
+| `cad_volumes` | [`cadmesh_volumes_intersect`](../packages/mcp-mesh/README.md#compare-surfaces) | Qualified | Cut, fill, net volume, total, common and exclusive footprint areas verified on 2DM, including CSV read-back. |
 | `cad_drape_profile` | [`cadmesh_sample_elevation`](../packages/mcp-mesh/src/server.rs#L468) is a related primitive | Gap | Sampling reads Z from a surface at XY. Legacy calibrates a longitudinal profile drawing and maps its elevations onto an alignment, then writes 3D lines. |
 | `cad_drape_sections` | [`cadmesh_sample_elevation`](../packages/mcp-mesh/src/server.rs#L468) is a related primitive | Gap | Legacy calibrates framed cross-section drawings and maps them to alignment stations with offsets and elevations. |
 | `cad_labels_to_3d` | [`dxf_labels_to_3d`](../packages/mcp-dxf/src/server.rs#L652) | Partial | The current tool assigns elevation labels to nearby vertices, interpolates Z and writes DXF. Legacy also supports on-segment vertex insertion, connected-line handling and GeoPackage or CSV output. Reviewed in source. |

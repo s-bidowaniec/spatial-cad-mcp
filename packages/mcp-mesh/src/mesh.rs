@@ -13,6 +13,9 @@ pub enum MeshFormat {
     Obj,
     StlAscii,
     StlBinary,
+    XyzCsv,
+    Raster,
+    Dxf,
 }
 
 #[derive(Debug, Clone)]

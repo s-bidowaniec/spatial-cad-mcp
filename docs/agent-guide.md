@@ -32,7 +32,8 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
 3. Read-only tools are separate from mutating tools. Mutators (`dxf_export_slice`, `dxf_to_mesh`,
    `dxf_centerline`, `dxf_labels_to_3d`, `dxf_to_gpkg`, `gis_export_bbox`, `gis_gpkg_to_dxf`,
    `hdm_export_slice`, `cadmesh_slice_bbox`,
-   `cadmesh_improve_flips`, `cadmesh_cut_plane`, `cadmesh_volumes_intersect` with `output_dxf_name`,
+   `cadmesh_improve_flips`, `cadmesh_cut_plane` with `output_name`,
+   `cadmesh_volumes_intersect` with `output_dxf_name` or `output_csv_name`,
    `cadmesh_daylight_line` with `output_name`, `cadmesh_to_dxf`, `cadmesh_clip_surface`)
    always write a **new** file under `<workspace>/outputs` and return a structured
    diff - inputs are never modified.
@@ -97,7 +98,8 @@ commit. Human commits carry no trailer. Test and docs commits follow the same ru
   cargo run -p cadctl -- inspect path/to/model.ifc --top 10
   ```
 - The pytest stdio qualification tests need Cargo to build the four Rust servers.
-- Building the GIS server requires GDAL development libraries with PROJ and GEOS.
+- Building the GIS and mesh servers requires GDAL development libraries.
+  The GIS server also uses GDAL's PROJ and GEOS support.
 - Every MCP server is stdio-only and refuses to start without `MCP_CAD_WORKSPACE_ROOT`.
   No tool can touch anything outside that root (see [security.md](security.md)).
 - Client config (any MCP host): copy from [examples/mcp.json](../examples/mcp.json);

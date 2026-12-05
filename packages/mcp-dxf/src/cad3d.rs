@@ -3,7 +3,7 @@
 //! - `dxf_centerline`: 3D centreline between two DXF polylines (arc-length or perpendicular pairing)
 //! - `dxf_labels_to_3d`: assign elevation labels (`TEXT`/`MTEXT`/`POINT`) onto 2D DXF lines -> 3D DXF
 
-use crate::parser::{repair_mesh_counts, strip_autocad_formatting};
+use crate::parser::{normalize_drawing, strip_autocad_formatting};
 use cad_envelope::ToolError;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -57,27 +57,43 @@ fn round4(v: f64) -> f64 {
 
 /// Extract concrete 3D geometry (lines, 3DFACEs, points, texts) from an ASCII DXF file.
 pub fn extract_dxf_geometry(path: &Path) -> Result<DxfGeometry, ToolError> {
-    extract_geometry(path, None)
+    extract_geometry(path, GeometrySelection::General)
 }
 
 /// Read supported linear geometry for exchange, optionally selecting DXF layers.
 pub fn extract_exchange_geometry(path: &Path, layers: &[String]) -> Result<DxfGeometry, ToolError> {
-    extract_geometry(path, Some(layers))
+    extract_geometry(path, GeometrySelection::Exchange(layers))
 }
 
-fn extract_geometry(
+/// Read standalone terrain geometry, optionally restricted to an exact layer name.
+pub fn extract_terrain_geometry(
     path: &Path,
-    exchange_layers: Option<&[String]>,
+    layer: Option<&str>,
 ) -> Result<DxfGeometry, ToolError> {
+    extract_geometry(path, GeometrySelection::Terrain(layer))
+}
+
+#[derive(Clone, Copy)]
+enum GeometrySelection<'a> {
+    General,
+    Exchange(&'a [String]),
+    Terrain(Option<&'a str>),
+}
+
+fn extract_geometry(path: &Path, selection: GeometrySelection<'_>) -> Result<DxfGeometry, ToolError> {
+    let exchange_layers = match selection {
+        GeometrySelection::Exchange(layers) => Some(layers),
+        _ => None,
+    };
     let raw = std::fs::read(path)
         .map_err(|e| ToolError::new("cannot_open_dxf", format!("Failed to read DXF file: {e}")))?;
-    if raw.starts_with(b"AutoCAD Binary DXF") {
+    if !matches!(selection, GeometrySelection::Terrain(_)) && raw.starts_with(b"AutoCAD Binary DXF") {
         return Err(ToolError::new(
             "unsupported_format",
             "Binary DXF is not supported yet. Convert the drawing to ASCII DXF and retry.",
         ));
     }
-    let (repaired, _) = repair_mesh_counts(&raw);
+    let (repaired, _) = normalize_drawing(&raw)?;
     let content = if exchange_layers.is_some() {
         std::str::from_utf8(&repaired)
             .map_err(|_| bad_exchange_dxf("Save the drawing as a UTF-8 ASCII DXF and retry."))?
@@ -134,6 +150,44 @@ fn extract_geometry(
         if etype == "VERTEX" || etype == "SEQEND" {
             i = end;
             continue;
+        }
+        if let GeometrySelection::Terrain(layer) = selection {
+            let actual = slice
+                .iter()
+                .find(|(code, _)| *code == 8)
+                .map_or("0", |pair| pair.1);
+            let paper_space = slice.contains(&(67, "1"));
+            let flags = slice
+                .iter()
+                .find(|(code, _)| *code == 70)
+                .and_then(|pair| pair.1.parse::<i32>().ok())
+                .unwrap_or(0);
+            if paper_space || layer.is_some_and(|wanted| !actual.eq_ignore_ascii_case(wanted))
+                || !matches!(
+                    etype,
+                    "POINT" | "LINE" | "3DFACE" | "POLYLINE" | "LWPOLYLINE" | "MESH"
+                )
+            {
+                i = end;
+                continue;
+            }
+            if etype == "POLYLINE" && flags & 64 != 0 {
+                i = extract_polyface(&mut geom, actual, &pairs, end)?;
+                continue;
+            }
+            if (etype == "POLYLINE" && (flags & 8 == 0 || flags & 16 != 0))
+                || (etype == "LWPOLYLINE" && !slice.iter().any(|pair| pair.0 == 38))
+                || (matches!(etype, "POINT" | "LINE")
+                    && !slice.iter().any(|pair| pair.0 == 30 || pair.0 == 31))
+            {
+                i = end;
+                continue;
+            }
+            if etype == "MESH" {
+                extract_subdivision_mesh(&mut geom, actual, slice)?;
+                i = end;
+                continue;
+            }
         }
         let (polyline, next) = if etype == "POLYLINE" {
             extract_polyline(slice, &pairs, end, exchange_layers.is_some())
@@ -341,6 +395,127 @@ fn extract_geometry(
         return Err(bad_exchange_dxf("Expected a complete ASCII DXF with an ENTITIES section."));
     }
     Ok(geom)
+}
+
+fn extract_polyface(
+    geom: &mut DxfGeometry,
+    layer: &str,
+    pairs: &[(i32, &str)],
+    mut cursor: usize,
+) -> Result<usize, ToolError> {
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    while pairs.get(cursor) == Some(&(0, "VERTEX")) {
+        let start = cursor + 1;
+        cursor = start;
+        while cursor < pairs.len() && pairs[cursor].0 != 0 {
+            cursor += 1;
+        }
+        let groups = &pairs[start..cursor];
+        let value = |code| groups.iter().find(|pair| pair.0 == code).map(|pair| pair.1);
+        let flags = value(70).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+        if flags & 64 != 0 {
+            let coordinate = |code| value(code).and_then(|v| v.parse::<f64>().ok());
+            let (Some(x), Some(y)) = (coordinate(10), coordinate(20)) else {
+                return Err(invalid_terrain_mesh());
+            };
+            vertices.push([x, y, coordinate(30).unwrap_or(0.0)]);
+        } else if flags & 128 != 0 {
+            let mut face = Vec::new();
+            for code in 71..=74 {
+                if let Some(raw) = value(code) {
+                    let index = raw.parse::<i32>().map_err(|_| invalid_terrain_mesh())?;
+                    if let Some(index) = index.unsigned_abs().checked_sub(1) {
+                        face.push(index as usize);
+                    }
+                }
+            }
+            faces.push(face);
+        }
+    }
+    if pairs.get(cursor) != Some(&(0, "SEQEND")) {
+        return Err(invalid_terrain_mesh());
+    }
+    for face in faces {
+        push_terrain_face(geom, layer, &vertices, &face)?;
+    }
+    Ok(cursor)
+}
+
+fn extract_subdivision_mesh(
+    geom: &mut DxfGeometry,
+    layer: &str,
+    groups: &[(i32, &str)],
+) -> Result<(), ToolError> {
+    let mut vertices = Vec::new();
+    let mut groups = groups.iter().copied();
+    let vertex_count = groups
+        .find(|pair| pair.0 == 92)
+        .and_then(|pair| pair.1.parse::<usize>().ok())
+        .ok_or_else(invalid_terrain_mesh)?;
+    for _ in 0..vertex_count {
+        let mut point = [0.0; 3];
+        for (coordinate, code) in point.iter_mut().zip([10, 20, 30]) {
+            *coordinate = groups
+                .next()
+                .filter(|pair| pair.0 == code)
+                .and_then(|pair| pair.1.parse::<f64>().ok())
+                .ok_or_else(invalid_terrain_mesh)?;
+        }
+        vertices.push(point);
+    }
+    let index_count = groups
+        .next()
+        .filter(|pair| pair.0 == 93)
+        .and_then(|pair| pair.1.parse::<usize>().ok())
+        .ok_or_else(invalid_terrain_mesh)?;
+    let mut indices = groups.take(index_count).map(|(code, value)| {
+        (code == 90)
+            .then(|| value.parse::<usize>().ok())
+            .flatten()
+            .ok_or_else(invalid_terrain_mesh)
+    });
+    let mut remaining = index_count;
+    while remaining > 0 {
+        let size = indices.next().ok_or_else(invalid_terrain_mesh)??;
+        if !(3..=4).contains(&size) || size >= remaining {
+            return Err(invalid_terrain_mesh());
+        }
+        let face = indices.by_ref().take(size).collect::<Result<Vec<_>, _>>()?;
+        if face.len() != size {
+            return Err(invalid_terrain_mesh());
+        }
+        push_terrain_face(geom, layer, &vertices, &face)?;
+        remaining -= size + 1;
+    }
+    Ok(())
+}
+
+fn push_terrain_face(
+    geom: &mut DxfGeometry,
+    layer: &str,
+    vertices: &[[f64; 3]],
+    indices: &[usize],
+) -> Result<(), ToolError> {
+    if !(3..=4).contains(&indices.len()) {
+        return Err(invalid_terrain_mesh());
+    }
+    let verts = indices
+        .iter()
+        .map(|&i| vertices.get(i).copied().ok_or_else(invalid_terrain_mesh))
+        .collect::<Result<_, _>>()?;
+    geom.faces.push(DxfFace {
+        layer: layer.to_owned(),
+        verts,
+    });
+    Ok(())
+}
+
+fn invalid_terrain_mesh() -> ToolError {
+    ToolError::new(
+        "cannot_open_dxf",
+        "Invalid terrain MESH or POLYFACE. Expected indexed triangles or quads.",
+    )
 }
 
 fn bad_exchange_dxf(message: &str) -> ToolError {
