@@ -25,6 +25,9 @@ Four basic tool groups:
 
 plus 2D/3D mesh & CAD surface workflows (`mcp-mesh`, MVP in Rust: `.2dm`/`.obj`/`.stl` topology, QA, elevation/sections, mesh diff, diagonal-flip grading, cut-plane contours, exact cut/fill volumes & zero-lines, DXF export, bbox slice) and the `cadctl` CLI.
 
+The [CPU photogrammetry CLI](docs/photogrammetry.md) groups photo metadata and runs COLMAP and
+OpenMVS for sparse, aligned and dense reconstructions.
+
 Monorepo layout (Python where the ecosystem is strongest, Rust everywhere else):
 
 ```
