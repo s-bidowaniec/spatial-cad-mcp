@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `cadmesh_solid_from_contours` closes paired XYZ contours into a watertight OBJ,
+  checks thickness and edge incidence, and reports enclosed volume (#64).
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 

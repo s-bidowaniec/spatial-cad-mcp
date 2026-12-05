@@ -69,6 +69,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `cadmesh_clip_surface` publishes a staged TIN and reports before/after vertex and face
   counts plus kept, cut, and discarded source faces. `cadmesh_sample_profile` reads a
   surface and returns a paginated table with explicit null elevations at gaps.
+- `cadmesh_solid_from_contours` publishes a staged OBJ and reports cap and mantle
+  counts, edge incidence, minimum vertical thickness and enclosed volume. An invalid
+  shell returns an error before publication.
 
 ## 5. Determinism
 
