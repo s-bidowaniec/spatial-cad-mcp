@@ -6,7 +6,10 @@
 use crate::mesh::Mesh;
 use crate::terrain::{MIN_TWICE_AREA, twice_projected_area};
 use cad_envelope::ToolError;
-use rstar::{AABB, RTree, primitives::{GeomWithData, Rectangle}};
+use rstar::{
+    AABB, RTree,
+    primitives::{GeomWithData, Line, Rectangle},
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -572,6 +575,7 @@ pub fn overlay_volumes_and_intersect(
     let mut overlap_pieces = 0usize;
     let eff_tol = height_tol.max(1e-6);
     let mut equal_vertices = HashSet::new();
+    let mut equal_edges = Vec::new();
     let mut line_candidates = Vec::new();
 
     // Weld zero-line endpoints at 1e-5 m in local XY
@@ -640,7 +644,12 @@ pub fn overlay_volumes_and_intersect(
 
             if (-vmin).max(vmax) <= eff_tol {
                 coplanar_area += area;
-                equal_vertices.extend(poly.into_iter().map(xy_key));
+                equal_vertices.extend(poly.iter().copied().map(xy_key));
+                for (&from, &to) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                    if from != to {
+                        equal_edges.push(Line::new(from, to));
+                    }
+                }
                 continue;
             }
 
@@ -683,9 +692,18 @@ pub fn overlay_volumes_and_intersect(
 
     // Apply the coplanar tolerance to tracing only. Area and volume integration
     // above uses the original height differences on every non-coplanar piece.
+    let equal_edges = RTree::bulk_load(equal_edges);
+    // At a T-junction, a candidate vertex can lie inside an equal piece's edge.
+    const EDGE_DISTANCE_SQUARED: f64 = 1e-12;
     for (poly, mut values, plane) in line_candidates {
         for (&point, value) in poly.iter().zip(&mut values) {
-            if value.abs() <= eff_tol && equal_vertices.contains(&xy_key(point)) {
+            if value.abs() <= eff_tol
+                && (equal_vertices.contains(&xy_key(point))
+                    || equal_edges
+                        .locate_within_distance(point, EDGE_DISTANCE_SQUARED)
+                        .next()
+                        .is_some())
+            {
                 *value = 0.0;
             }
         }

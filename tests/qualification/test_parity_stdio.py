@@ -55,6 +55,11 @@ def test_surface_quantities_and_equal_rim(commands, tmp_path):
     faces = [(1, 2, 5, 4), (2, 3, 6, 5)]
     _mesh(tmp_path / "a.2dm", a, faces)
     _mesh(tmp_path / "b.2dm", b, faces)
+    _mesh(
+        tmp_path / "split.2dm",
+        [*b, (5, 10, 50.004), (10, 10, 52)],
+        [faces[0], (2, 3, 8, 7), (7, 8, 6, 5)],
+    )
     for name, shift in [("partial", 5), ("touch", 10)]:
         _mesh(tmp_path / f"{name}.2dm", [(x + shift, y, 52) for x, y, _ in a], faces)
 
@@ -69,6 +74,13 @@ def test_surface_quantities_and_equal_rim(commands, tmp_path):
             assert rim["report"]["zero_line_length_2d"] == 20
             assert rim["report"]["coplanar_area"] == 100
             assert rim["report"]["fill_volume"] == 100.2
+            split = await call(
+                mesh,
+                "cadmesh_volumes_intersect",
+                {**options, "surface_b_path": "split.2dm", "output_dxf_name": "split-rim.dxf"},
+            )
+            for key in ("zero_line_count", "zero_line_length_2d", "coplanar_area", "fill_volume"):
+                assert split["report"][key] == rim["report"][key]
             same = await call(
                 mesh, "cadmesh_volumes_intersect", {**options, "surface_b_path": "a.2dm"}
             )
@@ -120,8 +132,9 @@ def test_surface_quantities_and_equal_rim(commands, tmp_path):
             assert not list((tmp_path / "outputs").glob("unwritten.*"))
 
         async with connect(commands, "mcp-dxf", tmp_path) as dxf:
-            drawing = await call(dxf, "dxf_summary", {"dxf_path": rim["output_path"]})
-            assert drawing["extents"] == {"min": [5, 0, 50], "max": [5, 20, 50]}
+            for result in (rim, split):
+                drawing = await call(dxf, "dxf_summary", {"dxf_path": result["output_path"]})
+                assert drawing["extents"] == {"min": [5, 0, 50], "max": [5, 20, 50]}
 
     asyncio.run(workflow())
 
@@ -207,8 +220,77 @@ def test_cut_terrain_inputs_and_empty_preview(commands, tmp_path):
     asyncio.run(workflow())
 
 
+@pytest.mark.parametrize("missing", range(4), ids=["nw", "ne", "sw", "se"])
+def test_raster_retains_triangle_at_nodata_corner(commands, tmp_path, missing):
+    cells = [1, 2, 3, 4]
+    cells[missing] = -9999
+    (tmp_path / "corner.asc").write_text(
+        "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\nNODATA_value -9999\n"
+        f"{cells[0]} {cells[1]}\n{cells[2]} {cells[3]}\n",
+        encoding="ascii",
+    )
+
+    async def workflow():
+        async with connect(commands, "mcp-mesh", tmp_path) as mesh:
+            data = await call(mesh, "cadmesh_summary", {"mesh_path": "corner.asc"})
+            terrain = data["terrain"]
+            assert terrain["vertex_count"] == 3
+            assert terrain["triangle_count"] == 1
+            assert terrain["projected_area"] == 0.5
+
+    asyncio.run(workflow())
+
+
+def test_dxf_terrain_mesh_with_proxy_graphics(commands, tmp_path):
+    pairs = [
+        (0, "SECTION"),
+        (2, "ENTITIES"),
+        (0, "MESH"),
+        (100, "AcDbEntity"),
+        (8, "Terrain"),
+        (92, 4),
+        (310, "DEADBEEF"),
+        (100, "AcDbSubDMesh"),
+        (71, 2),
+        (72, 0),
+        (91, 0),
+        (92, 3),
+    ]
+    for x, y, z in [(0, 0, 0), (4, 0, 1), (0, 4, 2)]:
+        pairs.extend([(10, x), (20, y), (30, z)])
+    pairs.extend(
+        [
+            (93, 4),
+            (90, 3),
+            (90, 0),
+            (90, 1),
+            (90, 2),
+            (94, 0),
+            (95, 0),
+            (90, 0),
+            (0, "ENDSEC"),
+            (0, "EOF"),
+        ]
+    )
+    (tmp_path / "proxy.dxf").write_text(
+        "".join(f"{code}\n{value}\n" for code, value in pairs), encoding="ascii"
+    )
+
+    async def workflow():
+        async with connect(commands, "mcp-mesh", tmp_path) as mesh:
+            data = await call(mesh, "cadmesh_summary", {"mesh_path": "proxy.dxf"})
+            assert data["terrain"]["triangle_count"] == 1
+            assert data["terrain"]["projected_area"] == 8
+            assert data["terrain"]["bbox"] == {"min": [0, 0, 0], "max": [4, 4, 2]}
+
+    asyncio.run(workflow())
+
+
 @pytest.mark.parametrize(("release", "group_format"), [("AC1009", "<B"), ("AC1027", "<H")])
-def test_binary_dxf_matches_ascii_summary(commands, tmp_path, release, group_format):
+@pytest.mark.parametrize("leading_comment", [False, True])
+def test_binary_dxf_matches_ascii_summary(
+    commands, tmp_path, release, group_format, leading_comment
+):
     pairs = [
         (0, "SECTION"),
         (2, "HEADER"),
@@ -230,9 +312,14 @@ def test_binary_dxf_matches_ascii_summary(commands, tmp_path, release, group_for
         (0, "ENDSEC"),
         (0, "EOF"),
     ]
+    if leading_comment:
+        pairs.insert(0, (999, "leading comment"))
     binary = bytearray(b"AutoCAD Binary DXF\r\n\x1a\0")
     for code, value in pairs:
-        binary += struct.pack(group_format, code)
+        if group_format == "<B" and code >= 255:
+            binary += struct.pack("<BH", 255, code)
+        else:
+            binary += struct.pack(group_format, code)
         if isinstance(value, str):
             binary += value.encode("ascii") + b"\0"
         else:

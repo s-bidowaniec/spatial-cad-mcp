@@ -448,6 +448,14 @@ fn extract_subdivision_mesh(
     groups: &[(i32, &str)],
 ) -> Result<(), ToolError> {
     let mut vertices = Vec::new();
+    // AcDbEntity can also contain group 92, as the proxy graphics byte count.
+    let groups = match groups
+        .iter()
+        .position(|pair| *pair == (100, "AcDbSubDMesh"))
+    {
+        Some(subclass) => &groups[subclass + 1..],
+        None => groups,
+    };
     let mut groups = groups.iter().copied();
     let vertex_count = groups
         .find(|pair| pair.0 == 92)

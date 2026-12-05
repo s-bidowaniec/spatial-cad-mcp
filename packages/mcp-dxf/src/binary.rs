@@ -17,8 +17,9 @@ fn truncated() -> ToolError {
 
 pub(crate) fn decode(raw: &[u8]) -> Result<Vec<u8>, ToolError> {
     let data = raw.strip_prefix(SENTINEL).ok_or_else(truncated)?;
-    // The initial group is 0. R13 and later store the code as two bytes.
-    let wide_codes = data.starts_with(&[0, 0]);
+    // The initial group can be 0 or a leading comment (999).
+    // R13 and later store either code as two bytes, without an escape byte.
+    let wide_codes = data.starts_with(&[0, 0]) || data.starts_with(&999u16.to_le_bytes());
     let mut input = Cursor::new(data);
     let mut ascii = Vec::new();
     loop {

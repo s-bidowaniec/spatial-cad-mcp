@@ -1,6 +1,6 @@
 [package]
 name = "mcp-mesh"
-description = "MCP server for 2D/3D mesh inspection, topology, and element quality QA (OBJ, STL, SMS 2DM; pure Rust)"
+description = "MCP server for mesh inspection, element quality, and terrain analysis (OBJ, STL, SMS 2DM, XYZ CSV, DXF, and rasters)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
