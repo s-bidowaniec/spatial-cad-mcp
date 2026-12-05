@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 
+- `cadmesh_summary` reports usable terrain facet counts and bounds and projected XY area.
+- `cadmesh_cut_plane` accepts XYZ CSV, standalone north-up rasters and DXF terrain,
+  supports report-only previews, and can require a nonempty cut.
+- `cadmesh_volumes_intersect` accepts the same terrain sources, reports total and
+  exclusive footprint areas, and can export CSV or require positive-area overlap.
+- `dxf_summary` and drawing queries accept binary DXF.
 - `gis_inspect_template` for read-only PDF layout inspection with paginated neutral
   `layout-template/1` records and source-linked diagnostics.
 - `gis_convert_template` for editable QGIS templates with relocatable assets,
@@ -41,6 +47,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `cadmesh_volumes_intersect` traces the rim of equal-height regions in its zero-line
+  output, including when a rim vertex lies inside an adjacent equal-height edge.
+  The reported volume quantities are preserved.
+- Raster terrain retains the triangle around any single NoData or masked corner.
+- DXF terrain reads subdivision meshes with proxy graphics, and binary DXF accepts
+  leading comments.
 - PDF layout conversion accepts a full selected PDF page directly. It groups
   adjacent glyphs into editable QGIS labels with their observed weight and style,
   aligns labels to the printed baseline, and replaces XML 1.0-forbidden label

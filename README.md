@@ -19,7 +19,7 @@ Four basic tool groups:
 | Group | Package | Scope | Status |
 | --- | --- | --- | --- |
 | BIM | `mcp-ifc` | IFC models: summary, element queries, psets, validation | MVP (Python) |
-| CAD | `mcp-dxf` | 2D/3D ASCII DXF: summary, LibreDWG repair, Z=0 audit, queries, lossless slice, `3DFACE->mesh`, 3D centreline, height-labels to 3D | MVP (Rust) |
+| CAD | `mcp-dxf` | 2D/3D DXF: ASCII and binary summaries, LibreDWG repair, Z=0 audit, queries, lossless slice, `3DFACE->mesh`, 3D centreline, height-labels to 3D | MVP (Rust) |
 | GIS | `mcp-gis` | GeoPackage (`.gpkg`) & GeoJSON: summary, CRS audit, schema, feature/point queries, bbox export | MVP (Rust) |
 | HDM | `mcp-hdm` | Open-standard HDM (TELEMAC Selafin `.slf`/`.res`, EPA SWMM `.inp`, SMS `.2dm`): summary, time series, profiles, CSV export | MVP (Rust) |
 
@@ -31,7 +31,7 @@ Monorepo layout (Python where the ecosystem is strongest, Rust everywhere else):
 spatial-cad-mcp/
 ├── packages/
 │   ├── mcp-ifc/          # MVP server: IFC inspection/query/validation (Python, ifcopenshell)
-│   ├── mcp-dxf/          # MVP server: ASCII DXF summary, layer/entity/text queries & slice export (pure Rust, rmcp)
+│   ├── mcp-dxf/          # MVP server: ASCII and binary DXF summary, layer/entity/text queries & slice export (pure Rust, rmcp)
 │   ├── mcp-gis/          # MVP server: GeoPackage & GeoJSON summary, schema, queries, bbox export (Rust, rusqlite, rmcp)
 │   ├── mcp-hdm/          # MVP server: TELEMAC Selafin, SWMM .inp, SMS .2dm summary, time series, profiles & CSV export (pure Rust, rmcp)
 │   └── mcp-mesh/         # MVP server: 2D/3D mesh (.2dm/.obj/.stl) topology, QA, elevation/sections & bbox slice (pure Rust, rmcp)
@@ -87,7 +87,7 @@ MCP client config: see [`examples/mcp.json`](examples/mcp.json).
 cargo check --workspace   # build all Rust crates
 cargo test --workspace    # cad-sandbox unit tests etc.
 cargo run -p cadctl -- inspect path/to/model.ifc --top 10
-cargo run -p mcp-dxf      # ASCII DXF MCP server over stdio (rmcp 3.x)
+cargo run -p mcp-dxf      # DXF MCP server over stdio (rmcp 3.x)
 cargo run -p mcp-gis      # GeoPackage/GeoJSON MCP server over stdio (rmcp 3.x)
 cargo run -p mcp-hdm      # HDM (Selafin/SWMM/2dm) MCP server over stdio (rmcp 3.x)
 cargo run -p mcp-mesh     # 2D/3D mesh MCP server over stdio (rmcp 3.x)

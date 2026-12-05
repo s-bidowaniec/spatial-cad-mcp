@@ -1,6 +1,6 @@
 [package]
 name = "mcp-mesh"
-description = "MCP server for 2D/3D mesh inspection, topology, and element quality QA (OBJ, STL, SMS 2DM; pure Rust)"
+description = "MCP server for mesh inspection, element quality, and terrain analysis (OBJ, STL, SMS 2DM, XYZ CSV, DXF, and rasters)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,11 +15,16 @@ path = "src/main.rs"
 anyhow.workspace = true
 cad-envelope.workspace = true
 cad-sandbox.workspace = true
+csv = "1.4"
+gdal = "0.19"
 geo = { version = "0.31", default-features = false, features = ["spade"] }
 i_overlay = "~4.0.0"
+mcp-dxf = { path = "../mcp-dxf" }
 rmcp.workspace = true
+rstar = "0.12"
 serde.workspace = true
 serde_json.workspace = true
+spade = "2.15"
 tokio.workspace = true
 
 [dev-dependencies]

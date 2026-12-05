@@ -304,7 +304,7 @@ impl DxfServer {
     }
 
     #[tool(
-        description = "Read-only orientation summary of an ASCII DXF drawing: version, $INSUNITS, top layers, entity counts by type, 3D extents, Z=0 audit, coordinate convention hint, and LibreDWG repair notes. Call this first before querying entities or text."
+        description = "Read-only orientation summary of an ASCII or binary DXF drawing: version, $INSUNITS, top layers, entity counts by type, 3D extents, Z=0 audit, coordinate convention hint, and LibreDWG repair notes. Call this first before querying entities or text."
     )]
     pub fn dxf_summary(
         &self,
