@@ -1121,6 +1121,7 @@ dependencies = [
  "i_overlay",
  "mcp-dxf",
  "rmcp",
+ "robust",
  "rstar",
  "serde",
  "serde_json",

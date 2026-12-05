@@ -95,6 +95,34 @@ overlap pieces classified as equal under `height_tolerance`, at surface A's
 elevation, where they border unequal pieces. This tracing tolerance leaves the
 volume integration unchanged. All output names must be distinct and new.
 
+## Build a solid from contours
+
+`cadmesh_solid_from_contours` takes `lower` and `upper` rings in a common XYZ coordinate
+system and publishes a new `output_name` ending in `.obj` under `outputs/`.
+
+```json
+{
+  "lower": [[0, 0, 0], [4, 0, 1], [4, 3, 1], [0, 3, 0]],
+  "upper": [[0, 0, 2], [4, 0, 3], [4, 3, 3], [0, 3, 2]],
+  "output_name": "solid.obj"
+}
+```
+
+Supply 3 to 512 vertices per ring, with an optional repeated closing point. Each ring
+must be simple in XY with no holes or repeated plan vertices. Start both rings at the
+intended seam and list them in the same winding. Equal vertex counts pair by index.
+Unequal counts use the normalized XY perimeter zipper, advancing the lower ring first
+at a tie. The shell preserves every source XYZ vertex. It has triangulated lower and
+upper caps and a triangulated mantle, all facing outward.
+
+The reported `min_thickness` is the minimum vertical difference over paired ring
+stations and the common XY footprint of the two piecewise planar caps, in input
+length units. A non-positive difference returns `invalid_input` with the offending
+XY location. Degenerate, self-intersecting or open shells are refused. The report
+includes vertex and triangle counts, cap counts in lower/upper order, mantle count,
+edge incidence counts, watertightness and enclosed `volume` in cubic input units.
+The example has volume 24. Inspect the published OBJ with `cadmesh_summary`.
+
 ## Clip a TIN to a polygon
 
 `cadmesh_clip_surface` accepts a triangulated 2.5D surface in `mesh_path`, a `polygon`

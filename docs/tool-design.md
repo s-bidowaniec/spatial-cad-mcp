@@ -79,6 +79,9 @@ Always the same two shapes (see `mcp_cad_core.responses`):
   edges in the triangulation, and publishes a staged 2DM.
 - `cadmesh_profiles_surface` publishes a single staged 2DM containing a TIN and
   its cross-section node strings. The response reports its explicit station range and counts.
+- `cadmesh_solid_from_contours` publishes a staged OBJ and reports cap and mantle
+  counts, edge incidence, minimum vertical thickness and enclosed volume. An invalid
+  shell returns an error before publication.
 
 ## 5. Determinism
 
