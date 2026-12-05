@@ -16,6 +16,7 @@ use crate::dataset::{
 };
 use crate::layout_adjust::{AdjustElementParams, ListElementsParams, adjust_element, list_elements};
 use crate::layout_diff::{DiffTemplateParams, diff_template};
+use crate::las::{LasInspectParams, LasOperation, LasRepairParams, LasSummaryParams, run_las};
 use crate::location::{LocationParams, lookup};
 use crate::pdf::{ExtractParams, InspectTemplateParams, extract_pdf, inspect_template};
 use crate::qpt::{ConvertTemplateParams, convert_template};
@@ -184,6 +185,36 @@ fn validate_bbox(b: [f64; 4]) -> Result<(), ToolError> {
 
 #[tool_router(server_handler)]
 impl GisServer {
+    #[tool(
+        description = "Read-only. Inspect LAS or LAZ point counts, scale, offset, dimension schema and CRS metadata. Start here before gis_las_summary or gis_las_repair_header."
+    )]
+    pub async fn gis_las_inspect(
+        &self,
+        Parameters(params): Parameters<LasInspectParams>,
+    ) -> Envelope {
+        run_las(&self.sandbox, LasOperation::Inspect(params)).await
+    }
+
+    #[tool(
+        description = "Read-only. Decode LAS or LAZ in bounded chunks and report actual scaled bounds and counts by classification and return number."
+    )]
+    pub async fn gis_las_summary(
+        &self,
+        Parameters(params): Parameters<LasSummaryParams>,
+    ) -> Envelope {
+        run_las(&self.sandbox, LasOperation::Summary(params)).await
+    }
+
+    #[tool(
+        description = "Mutating. Recover a saturated legacy count from an uncompressed LAS and publish a new copy after verifying every point record byte for byte."
+    )]
+    pub async fn gis_las_repair_header(
+        &self,
+        Parameters(params): Parameters<LasRepairParams>,
+    ) -> Envelope {
+        run_las(&self.sandbox, LasOperation::Repair(params)).await
+    }
+
     #[tool(
         description = "Read-only. List standalone QGIS layout elements by stable ID with page-relative geometry, editable style and the QPT revision hash. Use this before gis_adjust_element."
     )]

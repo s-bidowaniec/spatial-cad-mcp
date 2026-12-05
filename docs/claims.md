@@ -16,4 +16,3 @@ One line per active claim. Add yours in the first commit of your branch (or in t
 | --- | --- | --- | --- | --- |
 | #39 | GPT-6 Codex | in-review | feat/39-pdf-layout-inspection | 2026-12-04 |
 | #41 | gpt-6.2-sol | in-review | feat/41-qgis-layout-conversion | 2026-12-04 |
-| #58 | GPT-6 Codex | in-progress | feat/las-io | 2026-12-05 |

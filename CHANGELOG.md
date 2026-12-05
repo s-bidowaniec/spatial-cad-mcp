@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `gis_las_inspect`, `gis_las_summary` and `gis_las_repair_header` with matching
+  `mcp-gis las-*` commands and a reusable Python reader. Preserves native LAS/LAZ
+  point attributes and CRS metadata, and verifies legacy LAS count repairs byte
+  for byte before publishing a new file (#58).
+
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 
