@@ -82,6 +82,12 @@ Always the same two shapes (see `mcp_cad_core.responses`):
 - `cadmesh_solid_from_contours` publishes a staged OBJ and reports cap and mantle
   counts, edge incidence, minimum vertical thickness and enclosed volume. An invalid
   shell returns an error before publication.
+- `cadmesh_solid_export` stages all requested interchange files before publishing with
+  no-overwrite links. Its read-only companion `cadmesh_solid_export_qa` rebuilds each
+  named shell from the exchange file, checks manifoldness and outward winding, compares
+  it with the source, and can section the reopened geometry in source coordinates.
+  Malformed interchange data returns `cannot_open_solid_export`. A failed comparison or
+  invalid reopened topology returns `solid_qa_failed`.
 
 ## 5. Determinism
 

@@ -37,7 +37,7 @@ spatial-cad-mcp/
 │   ├── mcp-dxf/          # MVP server: ASCII DXF summary, layer/entity/text queries & slice export (pure Rust, rmcp)
 │   ├── mcp-gis/          # MVP server: GeoPackage & GeoJSON summary, schema, queries, bbox export (Rust, rusqlite, rmcp)
 │   ├── mcp-hdm/          # MVP server: TELEMAC Selafin, SWMM .inp, SMS .2dm summary, time series, profiles & CSV export (pure Rust, rmcp)
-│   └── mcp-mesh/         # MVP server: 2D/3D mesh (.2dm/.obj/.stl) topology, QA, elevation/sections & bbox slice (pure Rust, rmcp)
+│   └── mcp-mesh/         # Mesh topology, sections, and closed solid exchange (Rust, rmcp, GDAL for GeoPackage)
 ├── shared/
 │   └── mcp_cad_core/     # sandboxing, response envelopes, pagination, stderr logging (Python)
 ├── crates/

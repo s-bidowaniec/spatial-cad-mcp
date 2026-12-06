@@ -255,13 +255,31 @@ pub fn parse_2dm(text: &str) -> Result<Mesh, ToolError> {
 
 /// Parse Wavefront `.obj` (`v`, `f`, `o`, `g`), fan-triangulating n-gons > 4.
 pub fn parse_obj(text: &str) -> Result<Mesh, ToolError> {
+    parse_obj_faces(text, false)
+}
+
+pub(crate) fn parse_solid_obj(text: &str) -> Result<Mesh, ToolError> {
+    parse_obj_faces(text, true)
+}
+
+fn parse_obj_faces(text: &str, triangles_only: bool) -> Result<Mesh, ToolError> {
+    let malformed = || {
+        ToolError::new(
+            "cannot_open_mesh",
+            "Expected valid OBJ vertices and triangle faces.",
+        )
+    };
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<Face> = Vec::new();
     let mut current_part = "default".to_string();
     let mut next_id = 1i64;
 
     for raw in text.lines() {
-        let line = raw.trim();
+        let line = if triangles_only {
+            raw.split('#').next().unwrap_or_default().trim()
+        } else {
+            raw.trim()
+        };
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -274,6 +292,9 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ToolError> {
                     parts.next().and_then(|v| v.parse::<f64>().ok()),
                     parts.next().and_then(|v| v.parse::<f64>().ok()),
                 ) else {
+                    if triangles_only {
+                        return Err(malformed());
+                    }
                     continue;
                 };
                 vertices.push([x, y, z]);
@@ -289,6 +310,9 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ToolError> {
                 for tok in parts {
                     let v_str = tok.split('/').next().unwrap_or("");
                     let Ok(raw_idx) = v_str.parse::<isize>() else {
+                        if triangles_only {
+                            return Err(malformed());
+                        }
                         continue;
                     };
                     let idx = if raw_idx > 0 {
@@ -311,10 +335,16 @@ pub fn parse_obj(text: &str) -> Result<Mesh, ToolError> {
                     if idx >= vertices.len() {
                         return Err(ToolError::new(
                             "cannot_open_mesh",
-                            format!("OBJ face references vertex {idx} beyond vertex count {}.", vertices.len()),
+                            format!(
+                                "OBJ face references vertex {idx} beyond vertex count {}.",
+                                vertices.len()
+                            ),
                         ));
                     }
                     poly.push(idx);
+                }
+                if triangles_only && poly.len() != 3 {
+                    return Err(malformed());
                 }
                 if poly.len() == 3 || poly.len() == 4 {
                     faces.push(Face {

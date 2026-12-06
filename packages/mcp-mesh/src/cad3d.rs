@@ -255,6 +255,23 @@ pub fn cut_mesh_with_plane(
     if mesh.vertices.is_empty() {
         return Err(ToolError::new("invalid_input", "Mesh has no vertices."));
     }
+    let (polylines, mut report) = plane_polylines(mesh, plane);
+    report.total_length_3d = round3(report.total_length_3d);
+    let polylines = polylines
+        .into_iter()
+        .map(|line| (line.points, line.closed))
+        .collect();
+    Ok((report, polylines))
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CutPolyline {
+    pub points: Vec<[f64; 3]>,
+    pub closed: bool,
+}
+
+/// Intersect an already validated nonempty mesh in memory.
+pub(crate) fn plane_polylines(mesh: &Mesh, plane: Plane3D) -> (Vec<CutPolyline>, CutPlaneReport) {
     let origin = mesh.vertices[0];
     let local_plane_origin = [
         plane.origin[0] - origin[0],
@@ -329,7 +346,7 @@ pub fn cut_mesh_with_plane(
     }
 
     let chains = chain_segments(&segments);
-    let mut polylines: Vec<(Vec<[f64; 3]>, bool)> = Vec::with_capacity(chains.len());
+    let mut polylines = Vec::with_capacity(chains.len());
     let mut total_len = 0.0;
     let mut closed_count = 0usize;
 
@@ -346,17 +363,20 @@ pub fn cut_mesh_with_plane(
             pts.pop(); // DXF closed flag closes last -> first automatically
             closed_count += 1;
         }
-        polylines.push((pts, closed));
+        polylines.push(CutPolyline {
+            points: pts,
+            closed,
+        });
     }
 
     let report = CutPlaneReport {
         polyline_count: polylines.len(),
         closed_count,
-        total_length_3d: round3(total_len),
+        total_length_3d: total_len,
         triangles_cut: segments.len(),
         coplanar_triangles: coplanar,
     };
-    Ok((report, polylines))
+    (polylines, report)
 }
 
 // ---------- mesh_volumes_intersect ----------
