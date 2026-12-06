@@ -25,6 +25,7 @@ use crate::mesh::{
 };
 use crate::profile::{Profile, ProfileParams, ProfileSample};
 use crate::profiles_surface_tool;
+use crate::solid::{SolidParams, build_and_publish};
 use crate::surface_clip::{ClipCounts, ClipParams, clip_polygon, clip_surface};
 use crate::terrain::{self, TerrainSummary};
 use cad_envelope::{
@@ -382,6 +383,19 @@ fn envelope_output_schema<T: schemars::JsonSchema>() -> Arc<JsonObject> {
 
 #[tool_router(server_handler)]
 impl MeshServer {
+    #[tool(
+        description = "Mutating tool: close two explicit lower and upper XYZ contours into a triangular solid. Requires simple XY rings with matching seam and winding, positive thickness, and a shell without self-intersections. Writes a new OBJ under <workspace>/outputs and reports face counts, edge incidence, minimum thickness, and volume. Inspect the result with cadmesh_summary.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    pub fn cadmesh_solid_from_contours(
+        &self,
+        Parameters(params): Parameters<SolidParams>,
+    ) -> Envelope {
+        run_envelope("cadmesh_solid_from_contours", || {
+            Ok((build_and_publish(&self.sandbox, params)?, None))
+        })
+    }
+
     #[tool(
         description = "Trace the exact first cut/fill contacts between a directed 3D start polyline and a 2.5D terrain mesh. Returns paginated contact spans, isolated points, and no-contact intervals per straight start segment and side. Station and lateral distance use mesh units. Read-only unless output_name is given, which writes all contacts to a new 3D DXF or GeoJSON file. Inspect the terrain first with cadmesh_summary.",
         input_schema = rmcp::handler::server::common::schema_for_input::<DaylightParams>()
@@ -1485,6 +1499,7 @@ E4Q 1 1 2 3 4 1
             "cadmesh_daylight_line".to_string(),
             "cadmesh_profiles_surface".to_string(),
             "cadmesh_sample_profile".to_string(),
+            "cadmesh_solid_from_contours".to_string(),
         ]);
         expected.extend(
             CADMESH_TOOLS

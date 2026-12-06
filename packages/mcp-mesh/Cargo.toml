@@ -21,6 +21,7 @@ geo = { version = "0.31", default-features = false, features = ["spade"] }
 i_overlay = "~4.0.0"
 mcp-dxf = { path = "../mcp-dxf" }
 rmcp.workspace = true
+robust = "1.2"
 rstar = "0.12.2"
 serde.workspace = true
 serde_json.workspace = true

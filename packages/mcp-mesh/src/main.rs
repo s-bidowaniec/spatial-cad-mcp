@@ -12,6 +12,7 @@ mod profile;
 mod profiles_surface;
 mod profiles_surface_tool;
 mod server;
+mod solid;
 mod surface_clip;
 mod terrain;
 
