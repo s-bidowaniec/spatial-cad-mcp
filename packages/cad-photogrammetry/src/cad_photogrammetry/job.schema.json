@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spatial-cad-mcp:schema:photogrammetry-job:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "output"],
+  "properties": {
+    "schema_version": {"const": "photogrammetry-job/1"},
+    "output": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "images": {"type": "string", "minLength": 1},
+    "input_model": {"type": "string", "minLength": 1},
+    "reference": {"type": "string", "minLength": 1},
+    "threads": {"type": "integer", "minimum": 1, "maximum": 6, "default": 6},
+    "max_image_size": {"type": "integer", "minimum": 64, "maximum": 2147483647, "default": 3200},
+    "dense_resolution_level": {"type": "integer", "minimum": 0, "maximum": 31, "default": 1},
+    "dense_max_resolution": {"type": "integer", "minimum": 64, "maximum": 2147483647, "default": 1600}
+  }
+}

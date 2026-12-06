@@ -21,10 +21,11 @@ permissions, locked builds, a secret scan and a `quality / gate` aggregate). Eve
 gate legacy code is listed in `.standard/exceptions.toml` with exact rules, exact paths, a tracking
 issue and an expiry of 2027-01-31:
 
-- E-CI (#18): `ci.yml` is not yet the rendered standard caller.
+- E-CI (#18): `ci.yml` runs the repository's existing gates. The local `just check` runs
+  their equivalents until the shared recipes are adopted.
 - E-RUST (#17): `rustfmt.toml`, `clippy.toml`, `deny.toml`, pinned `rust-toolchain.toml`.
 - E-PY (#16): Ruff `extend`, strict mypy and exact tool pins.
-- E-TOOLS (#18): `justfile`, pre-commit and `scripts/setup_labels.py` (the `tools/check_*.py` wrappers are managed since rc12)
+- E-TOOLS (#18): pre-commit and `scripts/setup_labels.py` (the `tools/check_*.py` wrappers are managed since rc12)
   (its inline `noqa` comments trip RUF100 here because the shared Ruff file is not extended).
 - Layout note: `python_layout = "python/src"` is the value the standard schema requires. The real
   Python sources live in `packages/mcp-ifc/src/mcp_ifc` and `shared/mcp_cad_core/src/mcp_cad_core`;

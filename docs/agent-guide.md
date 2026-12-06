@@ -60,6 +60,7 @@ truncated. Narrow the query or paginate instead of asking for raw dumps.
 | Point cloud | `packages/mcp-gis/las` | Rust GIS server + Python LAS/LAZ worker | [**gis_las_inspect**, **gis_las_summary**, **gis_las_repair_header**](../packages/mcp-gis/README.md#las-and-laz-point-clouds) |
 | cadmesh | `packages/mcp-mesh` | Rust (pure Rust + rmcp) | **cadmesh_summary**, **cadmesh_query_parts**, **cadmesh_query_quality**, **cadmesh_sample_elevation**, **cadmesh_section_line**, **cadmesh_diff**, **cadmesh_slice_bbox**, **cadmesh_improve_flips**, **cadmesh_cut_plane**, **cadmesh_volumes_intersect**, **cadmesh_to_dxf**, [**cadmesh_clip_surface**, **cadmesh_sample_profile**](../packages/mcp-mesh/README.md), [**cadmesh_daylight_line**](../packages/mcp-mesh/README.md#slope-daylight-lines) |
 | CLI | `crates/cadctl` | Rust | inspect: IFC header + entity counts (no CAD libs) |
+| Photogrammetry CLI | `packages/cad-photogrammetry` | Python | [`cad-photogrammetry`](photogrammetry.md) for metadata grouping and CPU COLMAP/OpenMVS phases |
 
 Roadmaps for the scaffold groups: [architecture.md](architecture.md).
 
