@@ -105,26 +105,40 @@ impl Axis {
         sign: f64,
         station: f64,
     ) -> Result<([f64; 2], [f64; 2]), ToolError> {
-        let index = stations.partition_point(|value| sign * *value <= sign * station) - 1;
+        let preceding = stations.partition_point(|value| sign * *value <= sign * station) - 1;
+        let vertex = [preceding, preceding + 1].into_iter().find(|&index| {
+            if index == 0 || index >= self.segments.len() {
+                return false;
+            }
+            let value = stations[index];
+            let distance = self.segments[index - 1].end_distance;
+            let roundoff = 4.0 * f64::EPSILON * value.abs().max(distance);
+            let gap = (value - stations[index - 1])
+                .abs()
+                .min((stations[index + 1] - value).abs());
+            // Bound snapping by the local spacing when stations have a large origin.
+            (station - value).abs() <= roundoff.min(gap / 4.0)
+        });
+        let index = vertex.unwrap_or(preceding);
         if index == self.segments.len() {
             let [dx, dy] = self.segments[index - 1].tangent;
             return Ok((self.points[index], [sign * dy, -sign * dx]));
         }
         let segment = &self.segments[index];
         let [mut dx, mut dy] = segment.tangent;
-        let origin = if stations[index] == station {
-            if index > 0 {
-                let [previous_x, previous_y] = self.segments[index - 1].tangent;
-                let length = (dx + previous_x).hypot(dy + previous_y);
-                if length <= f64::EPSILON {
-                    return Err(invalid(
-                        "Cannot place a section at a reversing axis vertex.",
-                    ));
-                }
-                dx = (dx + previous_x) / length;
-                dy = (dy + previous_y) / length;
+        let origin = if vertex.is_some() {
+            let [previous_x, previous_y] = self.segments[index - 1].tangent;
+            let length = (dx + previous_x).hypot(dy + previous_y);
+            if length <= f64::EPSILON {
+                return Err(invalid(
+                    "Cannot place a section at a reversing axis vertex.",
+                ));
             }
+            dx = (dx + previous_x) / length;
+            dy = (dy + previous_y) / length;
             self.points[index]
+        } else if index == 0 && station == stations[0] {
+            self.points[0]
         } else {
             let along = (sign * (station - stations[index])).min(segment.length);
             self.location(index, along)
@@ -302,6 +316,21 @@ fn invalid(message: &str) -> ToolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_frame_uses_the_bisector_on_both_sides_of_a_rounded_vertex_station() {
+        let axis = Axis::new(&[[0.0, 0.0], [0.1, 0.0], [0.1, 0.2], [0.4, 0.2]]).unwrap();
+        let stations: Vec<_> = axis.stations(0.0, 1.0).collect();
+        assert!(stations[2] > 0.3);
+        for station in [0.3, stations[2].next_up()] {
+            let (origin, [nx, ny]) = axis.section_frame(&stations, 1.0, station).unwrap();
+            assert_eq!(origin, [0.1, 0.2]);
+            assert!((nx - std::f64::consts::FRAC_1_SQRT_2).abs() <= f64::EPSILON);
+            assert!((ny + std::f64::consts::FRAC_1_SQRT_2).abs() <= f64::EPSILON);
+        }
+        let (_, normal) = axis.section_frame(&stations, 1.0, 0.3 - 1e-12).unwrap();
+        assert_eq!(normal, [1.0, 0.0]);
+    }
 
     #[test]
     fn refuses_nonfinite_axis_coordinates() {

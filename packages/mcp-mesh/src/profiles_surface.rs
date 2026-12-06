@@ -130,29 +130,84 @@ impl ProfileRow {
     }
 }
 
-fn union(left: &[f64], right: &[f64]) -> Vec<f64> {
-    let mut knots: Vec<_> = left.iter().chain(right).copied().collect();
-    knots.sort_by(f64::total_cmp);
-    knots.dedup();
-    knots
+/// Pair exact knots and mutually closest knots within normalization roundoff.
+/// Each knot keeps its own parameter so a match retains both source samples.
+fn merge_knots(left: &[f64], right: &[f64]) -> impl Iterator<Item = [Option<usize>; 2]> {
+    let (mut i, mut j) = (0, 0);
+    std::iter::from_fn(move || {
+        let pair = match (left.get(i), right.get(j)) {
+            (Some(&a), Some(&b)) if a == b || rounding_match(left, i, right, j) => {
+                [Some(i), Some(j)]
+            }
+            (Some(a), Some(b)) if a < b => [Some(i), None],
+            (_, Some(_)) => [None, Some(j)],
+            (Some(_), None) => [Some(i), None],
+            (None, None) => return None,
+        };
+        i += usize::from(pair[0].is_some());
+        j += usize::from(pair[1].is_some());
+        Some(pair)
+    })
+}
+
+fn rounding_match(left: &[f64], i: usize, right: &[f64], j: usize) -> bool {
+    let distance = (left[i] - right[j]).abs();
+    distance <= 8.0 * f64::EPSILON
+        && [(left, i, right[j]), (right, j, left[i])]
+            .into_iter()
+            .all(|(knots, index, other)| {
+                // Preserve exact matches and keep distinct samples on the same row.
+                [index.wrapping_sub(1), index + 1]
+                    .into_iter()
+                    .filter_map(|neighbor| knots.get(neighbor))
+                    .all(|knot| (knot - other).abs() > distance)
+            })
 }
 
 fn loft(rows: &[ProfileRow]) -> Result<ProfilesSurface, ToolError> {
-    let strips: Vec<_> = rows
+    let strips: Vec<[Vec<f64>; 2]> = rows
         .windows(2)
-        .map(|p| union(&p[0].knots, &p[1].knots))
+        .map(|pair| {
+            let [left, right] = [&pair[0].knots, &pair[1].knots];
+            let mut strip = [Vec::new(), Vec::new()];
+            for [a, b] in merge_knots(left, right) {
+                let a = a.map(|i| left[i]);
+                let b = b.map(|j| right[j]);
+                strip[0].push(a.or(b).unwrap());
+                strip[1].push(b.or(a).unwrap());
+            }
+            strip
+        })
         .collect();
     let mut vertices = Vec::new();
     let mut sections = Vec::with_capacity(rows.len());
-    let mut row_knots = Vec::with_capacity(rows.len());
+    let mut row_nodes = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
-        let upstream = index.checked_sub(1).map_or(&[][..], |i| &strips[i]);
-        let downstream = strips.get(index).map_or(&[][..], Vec::as_slice);
-        let knots = union(upstream, downstream);
+        let upstream = index
+            .checked_sub(1)
+            .map_or(&[][..], |i| strips[i][1].as_slice());
+        let downstream = strips
+            .get(index)
+            .map_or(&[][..], |strip| strip[0].as_slice());
         let start = vertices.len();
-        vertices.extend(knots.iter().map(|&u| row.location(u)));
+        let mut nodes = [Vec::new(), Vec::new()];
+        for [a, b] in merge_knots(upstream, downstream) {
+            if a.is_some() {
+                nodes[0].push(vertices.len());
+            }
+            if b.is_some() {
+                nodes[1].push(vertices.len());
+            }
+            // Both strips carry every source knot on this row. Only interpolated
+            // knots can differ here, so either parameter can represent a match.
+            let u = a
+                .map(|i| upstream[i])
+                .or_else(|| b.map(|j| downstream[j]))
+                .unwrap();
+            vertices.push(row.location(u));
+        }
         sections.push(start..vertices.len());
-        row_knots.push(knots);
+        row_nodes.push(nodes);
     }
     if vertices.iter().flatten().any(|value| !value.is_finite()) {
         return Err(invalid(
@@ -161,9 +216,9 @@ fn loft(rows: &[ProfileRow]) -> Result<ProfilesSurface, ToolError> {
     }
 
     let mut faces = Vec::new();
-    for (index, strip) in strips.iter().enumerate() {
-        let a = row_indices(strip, &row_knots[index], sections[index].start);
-        let b = row_indices(strip, &row_knots[index + 1], sections[index + 1].start);
+    for pair in row_nodes.windows(2) {
+        let a = &pair[0][1];
+        let b = &pair[1][0];
         for (a, b) in a.windows(2).zip(b.windows(2)) {
             // Keep each strip's diagonal. Split its two triangles along the seam
             // to include any extra knots required by the neighboring strip.
@@ -185,20 +240,6 @@ fn loft(rows: &[ProfileRow]) -> Result<ProfilesSurface, ToolError> {
         },
         sections,
     })
-}
-
-fn row_indices(strip: &[f64], row: &[f64], start: usize) -> Vec<usize> {
-    let mut position = 0;
-    strip
-        .iter()
-        .map(|&knot| {
-            // Every strip knot is present in both of its rows, in the same order.
-            while row[position] < knot {
-                position += 1;
-            }
-            start + position
-        })
-        .collect()
 }
 
 fn xy([x, y, _]: [f64; 3]) -> Coord {
@@ -267,4 +308,73 @@ fn validate_boundary(vertices: &[[f64; 3]], sections: &[Range<usize>]) -> Result
 
 fn invalid(message: &str) -> ToolError {
     ToolError::new("invalid_input", message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_rounding_equivalent_interpolated_knots_at_an_interior_seam() {
+        let profiles = [
+            Section {
+                station: 0.0,
+                samples: vec![[-0.3, 10.0], [0.0, 8.0], [0.6, 10.0]],
+            },
+            Section {
+                station: 10.0,
+                samples: vec![[-3.0, 0.0], [3.0, 0.0]],
+            },
+            Section {
+                station: 20.0,
+                samples: vec![[-1.0, 11.0], [0.0, 9.0], [2.0, 11.0]],
+            },
+        ];
+        let surface = build(
+            &[[500_000.0, 5_600_000.0], [500_020.0, 5_600_000.0]],
+            0.0,
+            StationDirection::Increasing,
+            [0.0, 20.0],
+            Vec::from(profiles),
+        )
+        .unwrap();
+        assert_eq!(surface.sections, [0..3, 3..6, 6..9]);
+        assert_eq!(surface.mesh.faces.len(), 8);
+        assert_eq!(surface.mesh.vertices[4], [500_010.0, 5_600_001.0, 0.0]);
+    }
+
+    #[test]
+    fn keeps_distinct_nearby_samples_and_prefers_exact_matches() {
+        let near = 0.5_f64.next_up();
+        let pairs: Vec<_> = merge_knots(&[0.0, 0.5, near, 1.0], &[0.0, near, 1.0]).collect();
+        assert_eq!(
+            pairs,
+            [
+                [Some(0), Some(0)],
+                [Some(1), None],
+                [Some(2), Some(1)],
+                [Some(3), Some(2)]
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_a_folded_facet_at_an_inside_bend() {
+        let profiles = [0.0, 10.0, 20.0]
+            .into_iter()
+            .map(|station| Section {
+                station,
+                samples: vec![[-20.0, 0.0], [20.0, 0.0]],
+            })
+            .collect();
+        let result = build(
+            &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+            0.0,
+            StationDirection::Increasing,
+            [0.0, 20.0],
+            profiles,
+        );
+        assert!(matches!(result, Err(error) if error.code == "invalid_input"
+            && error.message.contains("folded or degenerate facet")));
+    }
 }

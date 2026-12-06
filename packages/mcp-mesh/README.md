@@ -137,8 +137,9 @@ pagination metadata.
 `cadmesh_profiles_surface` creates a triangulated 2.5D surface from station/offset/Z
 samples. Stations use planar distance along the axis from `station_start`, with the
 requested `station_direction`. Negative offsets are left and positive offsets are
-right when facing increasing station. An interior axis vertex uses the bisector of
-its adjacent directions. Axis endpoints use the adjacent segment.
+right when facing increasing station. Stations within floating-point roundoff of an
+interior axis vertex use its exact XY position and the bisector of its adjacent
+directions. Axis endpoints use the adjacent segment.
 
 ```json
 {
@@ -159,9 +160,10 @@ within the axis station limits. Profiles may arrive in any order. Each station i
 unique and within the range. Each row has at least two finite [offset, absolute Z]
 pairs in strictly increasing offset order.
 
-Adjacent profiles are paired at the union of their normalized offsets, measured
-from each profile's left endpoint as a fraction of its width. The tool interpolates
-within each profile, triangulates the resulting strip, and shares the nodes on
+Adjacent profiles are paired by normalized offsets, measured from each profile's
+left endpoint as a fraction of its width. Offsets that match within floating-point
+roundoff keep their original offset and elevation on each profile. The tool
+interpolates unmatched offsets, triangulates the resulting strip, and shares the nodes on
 each intermediate cross-section. It retains all source samples and limits the
 surface to the supplied cross-sections and the straight edges connecting their
 ends. Folded, degenerate, and self-intersecting lofts return `invalid_input`.

@@ -67,6 +67,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Raster terrain retains the triangle around any single NoData or masked corner.
 - DXF terrain reads subdivision meshes with proxy graphics, and binary DXF accepts
   leading comments.
+- `cadmesh_profiles_surface` pairs normalized offsets within floating-point roundoff
+  while preserving source samples, uses the bisector at rounded interior vertex
+  stations, and validates geometry and format before creating outputs.
 - PDF layout conversion accepts a full selected PDF page directly. It groups
   adjacent glyphs into editable QGIS labels with their observed weight and style,
   aligns labels to the printed baseline, and replaces XML 1.0-forbidden label

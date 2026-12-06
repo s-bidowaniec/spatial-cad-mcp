@@ -1710,6 +1710,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn writes_node_strings_in_ten_node_lines_without_an_empty_continuation() {
+        let mut out = String::new();
+        write_2dm_nodestring(&mut out, 0..10);
+        write_2dm_nodestring(&mut out, 10..30);
+        assert_eq!(
+            out,
+            concat!(
+                "NS 1 2 3 4 5 6 7 8 9 -10\n",
+                "NS 11 12 13 14 15 16 17 18 19 20\n",
+                "NS 21 22 23 24 25 26 27 28 29 -30\n",
+            )
+        );
+    }
+
+    #[test]
     fn analyzes_2dm_with_triangles_and_quads() {
         let txt = "\
 MESH2D

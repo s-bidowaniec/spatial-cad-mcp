@@ -55,23 +55,23 @@ pub(crate) async fn call(sandbox: WorkspaceSandbox, arguments: JsonObject) -> En
         }
     };
     run_blocking_envelope(TOOL, move || {
+        let extension = Path::new(&params.output_name)
+            .extension()
+            .and_then(|ext| ext.to_str());
+        if !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("2dm")) {
+            return Err(ToolError::new(
+                "unsupported_format",
+                "Choose a .2dm output filename.",
+            ));
+        }
+        let surface = build(
+            &params.axis,
+            params.station_start,
+            params.station_direction,
+            params.station_range,
+            params.profiles,
+        )?;
         let data = publish_output(&sandbox, &params.output_name, |output| {
-            let extension = Path::new(&params.output_name)
-                .extension()
-                .and_then(|ext| ext.to_str());
-            if !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("2dm")) {
-                return Err(ToolError::new(
-                    "unsupported_format",
-                    "Choose a .2dm output filename.",
-                ));
-            }
-            let surface = build(
-                &params.axis,
-                params.station_start,
-                params.station_direction,
-                params.station_range,
-                params.profiles,
-            )?;
             write_mesh_file_with_sections(&surface.mesh, &surface.sections, output)?;
             let verified = load_mesh_file(output)?;
             if verified.vertices != surface.mesh.vertices
