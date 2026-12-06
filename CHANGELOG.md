@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   point attributes and CRS metadata, and verifies legacy LAS count repairs byte
   for byte before publishing a new file (#58).
 
+- `cadmesh_check_polylines` and `cadmesh_constrained_tin` validate hard XYZ lines
+  for shared elevations, un-noded crossings, and elevation spikes, then build
+  a 2DM with enforced edges and explicit permission for new crossing nodes (#62).
+
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 
