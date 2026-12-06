@@ -60,9 +60,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `cadmesh_volumes_intersect` traces the rim of equal-height regions in its zero-line
-  output, including when a rim vertex lies inside an adjacent equal-height edge.
-  The reported volume quantities are preserved.
+- `cadmesh_volumes_intersect` preserves zero crossings where they meet the rim of
+  an equal-height region and traces shared rim edges across T-junctions in either direction.
 - Raster terrain retains the triangle around any single NoData or masked corner.
 - DXF terrain reads subdivision meshes with proxy graphics, and binary DXF accepts
   leading comments.

@@ -49,15 +49,16 @@ def test_terrain_summary_ignores_isolated_vertex(commands, tmp_path):
     asyncio.run(workflow())
 
 
-def test_surface_quantities_and_equal_rim(commands, tmp_path):
+@pytest.mark.parametrize(("rim_height", "fill_volume"), [(50.004, 100.2), (50, 100)])
+def test_surface_quantities_and_equal_rim(commands, tmp_path, rim_height, fill_volume):
     a = [(x, y, 50) for y in (0, 20) for x in (0, 5, 10)]
-    b = [(x, y, 52 if x == 10 else 50.004) for x, y, _ in a]
+    b = [(x, y, 52 if x == 10 else rim_height) for x, y, _ in a]
     faces = [(1, 2, 5, 4), (2, 3, 6, 5)]
     _mesh(tmp_path / "a.2dm", a, faces)
     _mesh(tmp_path / "b.2dm", b, faces)
     _mesh(
         tmp_path / "split.2dm",
-        [*b, (5, 10, 50.004), (10, 10, 52)],
+        [*b, (5, 10, rim_height), (10, 10, 52)],
         [faces[0], (2, 3, 8, 7), (7, 8, 6, 5)],
     )
     for name, shift in [("partial", 5), ("touch", 10)]:
@@ -73,7 +74,7 @@ def test_surface_quantities_and_equal_rim(commands, tmp_path):
             assert rim["report"]["zero_line_count"] == 1
             assert rim["report"]["zero_line_length_2d"] == 20
             assert rim["report"]["coplanar_area"] == 100
-            assert rim["report"]["fill_volume"] == 100.2
+            assert rim["report"]["fill_volume"] == fill_volume
             split = await call(
                 mesh,
                 "cadmesh_volumes_intersect",
