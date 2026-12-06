@@ -16,7 +16,7 @@ Place `colmap`, `InterfaceCOLMAP`, `DensifyPointCloud`, `ReconstructMesh` and `T
 on `PATH`. The operator can also set `MCP_CAD_PHOTOGRAMMETRY_COLMAP` to an installed executable
 and `MCP_CAD_PHOTOGRAMMETRY_OPENMVS_BIN` to the directory containing the four OpenMVS programs.
 Use absolute paths for these environment overrides. Installations and their dependencies are
-trusted as local executables and licensed separately from the GPL-3.0-only runner.
+trusted as local executables and licensed separately from the GPL-3.0-or-later runner.
 
 Set `MCP_CAD_WORKSPACE_ROOT` to the workspace containing the configuration, photos and reference
 data. Keep these inputs and the generated products outside the repository. Do not modify the
@@ -77,8 +77,9 @@ Each phase reserves its output directory exclusively. After successful subproces
 checks, it publishes the complete `result/` directory in one rename. A failed phase keeps
 `logs/` and `timings.jsonl`. Use a new output name when retrying, and keep the logs for diagnosis.
 Each receipt row records the stage, argv with any resource wrappers, working directory, wall time,
-exit code and log path. On Linux, GNU time records peak process RSS in KiB when available and
-`taskset` caps inherited CPU affinity when available. Run with up to six threads.
+exit code and log path. On Linux, install GNU `time` and put it on `PATH` to record peak process
+RSS in KiB and CPU time. Other `time` implementations are skipped. When available, `taskset`
+caps inherited CPU affinity. Run with up to six threads.
 
 ## Group photo metadata
 

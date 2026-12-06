@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Validate workspace paths and versioned job definitions."""
 
 import json
@@ -97,6 +97,8 @@ class Job:
         outputs = workspace.resolve("outputs")
         if outputs != workspace.root / "outputs":
             raise CliError("E_PATH_TRAVERSAL", "Use a regular workspace outputs directory.")
+        if outputs.exists() and not outputs.is_dir():
+            raise CliError("E_CONFIG", "Use a directory for workspace outputs.")
         output = outputs / output_name
         if data.get("images") is not None and (
             output.is_relative_to(data["images"]) or data["images"].is_relative_to(output)
@@ -156,11 +158,22 @@ def validate_photo_tree(root: Path) -> None:
 _MODEL_FILES = ("cameras.bin", "images.bin", "points3D.bin")
 
 
-def validate_model_files(folder: Path) -> None:
-    """Require the binary model written by COLMAP's mapper and aligner."""
+def validate_model_files(folder: Path, *, output: bool = False) -> None:
+    """Validate an input model or check the staged files for publication."""
+    if output and (folder.is_symlink() or not folder.is_dir()):
+        raise CliError("E_QA_FAIL", "Missing or invalid COLMAP output directory. Inspect the logs.")
     for name in _MODEL_FILES:
         path = folder / name
+        if output:
+            validate_output_file(path)
+            continue
         if path.is_symlink():
             raise CliError("E_PATH_TRAVERSAL", "Use regular files for the COLMAP model.")
         if not path.is_file():
             raise CliError("E_NO_DATA", "Provide a complete binary COLMAP model.")
+
+
+def validate_output_file(path: Path) -> None:
+    """Require a non-empty regular staged output file."""
+    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+        raise CliError("E_QA_FAIL", f"Missing or invalid output {path.name}. Inspect the logs.")

@@ -1,12 +1,15 @@
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Machine CLI for CPU photogrammetry."""
 
 import argparse
 import json
 import logging
+import os
 import sys
 import time
 from collections.abc import Sequence
+from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 from cad_photogrammetry.config import Job, relative_path
@@ -102,10 +105,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SandboxError as exc:
         code = _SANDBOX_CODES.get(exc.code, "E_CONFIG")
         failure = _failure(CliError(code, exc.message))
-    except FileExistsError:
-        failure = _failure(
-            CliError("E_OUTPUT_EXISTS", "Choose a fresh photogrammetry output name.")
-        )
     except OSError as exc:
         failure = _failure(
             CliError("E_EXECUTION", f"Cannot access photogrammetry files: {exc.strerror}")
@@ -134,5 +133,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         sys.stdout.flush()
     except OSError:
-        sys.stderr.write("Unable to write the photogrammetry JSON envelope.\n")
+        # A buffered stdout can otherwise fail again when Python flushes it at exit.
+        with suppress(OSError):
+            descriptor = sys.stdout.fileno()
+            with Path(os.devnull).open("wb") as sink:
+                os.dup2(sink.fileno(), descriptor)
+        with suppress(OSError):
+            sys.stderr.write("Unable to write the photogrammetry JSON envelope.\n")
+        return 1
     return code

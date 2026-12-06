@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Platform CLI errors used by photogrammetry."""
 
 from typing import Any

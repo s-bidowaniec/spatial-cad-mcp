@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check embedded COLMAP image names before handing a model to the undistorter."""
 
 import os
