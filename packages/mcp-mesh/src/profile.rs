@@ -13,7 +13,7 @@ pub(crate) enum StationDirection {
 }
 
 impl StationDirection {
-    fn sign(self) -> f64 {
+    pub(crate) fn sign(self) -> f64 {
         match self {
             Self::Increasing => 1.0,
             Self::Decreasing => -1.0,
@@ -62,9 +62,93 @@ struct Segment {
     tangent: [f64; 2],
 }
 
-pub(crate) struct Profile {
-    axis: Vec<[f64; 2]>,
+pub(crate) struct Axis {
+    points: Vec<[f64; 2]>,
     segments: Vec<Segment>,
+}
+
+impl Axis {
+    pub(crate) fn new(axis: &[[f64; 2]]) -> Result<Self, ToolError> {
+        Ok(Self {
+            segments: segments(axis)?,
+            points: axis.to_vec(),
+        })
+    }
+
+    pub(crate) fn length(&self) -> f64 {
+        self.segments
+            .last()
+            .map_or(0.0, |segment| segment.end_distance)
+    }
+
+    fn location(&self, index: usize, along_segment: f64) -> [f64; 2] {
+        let segment = &self.segments[index];
+        let [ax, ay] = self.points[index];
+        let [bx, by] = self.points[index + 1];
+        let fraction = along_segment / segment.length;
+        [ax + fraction * (bx - ax), ay + fraction * (by - ay)]
+    }
+
+    /// Axis vertex stations in axis order, including both endpoints.
+    pub(crate) fn stations(&self, start: f64, sign: f64) -> impl Iterator<Item = f64> + '_ {
+        std::iter::once(start).chain(
+            self.segments
+                .iter()
+                .map(move |s| start + sign * s.end_distance),
+        )
+    }
+
+    /// Evaluate an in-range station with a bisector tangent at interior vertices.
+    pub(crate) fn section_frame(
+        &self,
+        stations: &[f64],
+        sign: f64,
+        station: f64,
+    ) -> Result<([f64; 2], [f64; 2]), ToolError> {
+        let preceding = stations.partition_point(|value| sign * *value <= sign * station) - 1;
+        let vertex = [preceding, preceding + 1].into_iter().find(|&index| {
+            if index == 0 || index >= self.segments.len() {
+                return false;
+            }
+            let value = stations[index];
+            let distance = self.segments[index - 1].end_distance;
+            let roundoff = 4.0 * f64::EPSILON * value.abs().max(distance);
+            let gap = (value - stations[index - 1])
+                .abs()
+                .min((stations[index + 1] - value).abs());
+            // Bound snapping by the local spacing when stations have a large origin.
+            (station - value).abs() <= roundoff.min(gap / 4.0)
+        });
+        let index = vertex.unwrap_or(preceding);
+        if index == self.segments.len() {
+            let [dx, dy] = self.segments[index - 1].tangent;
+            return Ok((self.points[index], [sign * dy, -sign * dx]));
+        }
+        let segment = &self.segments[index];
+        let [mut dx, mut dy] = segment.tangent;
+        let origin = if vertex.is_some() {
+            let [previous_x, previous_y] = self.segments[index - 1].tangent;
+            let length = (dx + previous_x).hypot(dy + previous_y);
+            if length <= f64::EPSILON {
+                return Err(invalid(
+                    "Cannot place a section at a reversing axis vertex.",
+                ));
+            }
+            dx = (dx + previous_x) / length;
+            dy = (dy + previous_y) / length;
+            self.points[index]
+        } else if index == 0 && station == stations[0] {
+            self.points[0]
+        } else {
+            let along = (sign * (station - stations[index])).min(segment.length);
+            self.location(index, along)
+        };
+        Ok((origin, [sign * dy, -sign * dx]))
+    }
+}
+
+pub(crate) struct Profile {
+    axis: Axis,
     start: f64,
     sign: f64,
     spacing: f64,
@@ -83,8 +167,8 @@ impl Profile {
                 "Use a finite station_start and a positive finite station_spacing.",
             ));
         }
-        let segments = segments(&params.axis)?;
-        let length = segments.last().map_or(0.0, |segment| segment.end_distance);
+        let axis = Axis::new(&params.axis)?;
+        let length = axis.length();
         if !(start + sign * length).is_finite() {
             return Err(invalid("The final station must be finite."));
         }
@@ -121,8 +205,7 @@ impl Profile {
                 invalid("Too many profile rows. Use larger spacing or fewer offsets.")
             })?;
         Ok(Self {
-            axis: params.axis.clone(),
-            segments,
+            axis,
             start,
             sign,
             spacing,
@@ -133,9 +216,7 @@ impl Profile {
     }
 
     pub(crate) fn length(&self) -> f64 {
-        self.segments
-            .last()
-            .map_or(0.0, |segment| segment.end_distance)
+        self.axis.length()
     }
 
     fn location(&self, row: usize) -> ProfileSample {
@@ -149,19 +230,16 @@ impl Profile {
             station_index as f64 * self.spacing
         };
         let index = self
+            .axis
             .segments
             .partition_point(|segment| segment.end_distance <= distance)
-            .min(self.segments.len() - 1);
-        let segment = &self.segments[index];
+            .min(self.axis.segments.len() - 1);
+        let segment = &self.axis.segments[index];
         let [dx, dy] = segment.tangent;
         let [x, y] = if at_end {
-            self.axis[index + 1]
+            self.axis.points[index + 1]
         } else {
-            let from_start = distance - segment.start_distance;
-            let fraction = from_start / segment.length;
-            let [ax, ay] = self.axis[index];
-            let [bx, by] = self.axis[index + 1];
-            [ax + fraction * (bx - ax), ay + fraction * (by - ay)]
+            self.axis.location(index, distance - segment.start_distance)
         };
         ProfileSample {
             station: self.start + self.sign * distance,
@@ -238,6 +316,21 @@ fn invalid(message: &str) -> ToolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_frame_uses_the_bisector_on_both_sides_of_a_rounded_vertex_station() {
+        let axis = Axis::new(&[[0.0, 0.0], [0.1, 0.0], [0.1, 0.2], [0.4, 0.2]]).unwrap();
+        let stations: Vec<_> = axis.stations(0.0, 1.0).collect();
+        assert!(stations[2] > 0.3);
+        for station in [0.3, stations[2].next_up()] {
+            let (origin, [nx, ny]) = axis.section_frame(&stations, 1.0, station).unwrap();
+            assert_eq!(origin, [0.1, 0.2]);
+            assert!((nx - std::f64::consts::FRAC_1_SQRT_2).abs() <= f64::EPSILON);
+            assert!((ny + std::f64::consts::FRAC_1_SQRT_2).abs() <= f64::EPSILON);
+        }
+        let (_, normal) = axis.section_frame(&stations, 1.0, 0.3 - 1e-12).unwrap();
+        assert_eq!(normal, [1.0, 0.0]);
+    }
 
     #[test]
     fn refuses_nonfinite_axis_coordinates() {

@@ -4,6 +4,8 @@
 use cad_envelope::ToolError;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::ops::Range;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1125,6 +1127,15 @@ pub fn sample_section_line(
 
 /// Write a `Mesh` to a `.2dm` or `.obj` file.
 pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), ToolError> {
+    write_mesh_file_with_sections(mesh, &[], output_path)
+}
+
+/// Write a mesh and, for 2DM output, polylines referencing contiguous node ranges.
+pub(crate) fn write_mesh_file_with_sections(
+    mesh: &Mesh,
+    sections: &[Range<usize>],
+    output_path: &Path,
+) -> Result<(), ToolError> {
     let ext = output_path
         .extension()
         .and_then(|e| e.to_str())
@@ -1164,6 +1175,9 @@ pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), Too
                 ));
             }
         }
+        for section in sections {
+            write_2dm_nodestring(&mut out, section.clone());
+        }
     } else {
         out.push_str("# Exported by spatial-cad-mcp (mcp-mesh)\n");
         for v in &mesh.vertices {
@@ -1187,6 +1201,23 @@ pub(crate) fn write_mesh_file(mesh: &Mesh, output_path: &Path) -> Result<(), Too
         ToolError::new("internal_error", format!("Failed writing mesh output: {e}"))
     })?;
     Ok(())
+}
+
+fn write_2dm_nodestring(out: &mut String, ids: Range<usize>) {
+    let end = ids.end;
+    for (index, id) in ids.enumerate() {
+        if index % 10 == 0 {
+            out.push_str("NS");
+        }
+        if id + 1 == end {
+            let _ = writeln!(out, " -{}", id + 1);
+        } else {
+            let _ = write!(out, " {}", id + 1);
+            if index % 10 == 9 {
+                out.push('\n');
+            }
+        }
+    }
 }
 
 /// Slice a mesh by 2D XY bbox `[min_x, min_y, max_x, max_y]`, compacting
@@ -1677,6 +1708,21 @@ pub fn improve_mesh_flips(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_node_strings_in_ten_node_lines_without_an_empty_continuation() {
+        let mut out = String::new();
+        write_2dm_nodestring(&mut out, 0..10);
+        write_2dm_nodestring(&mut out, 10..30);
+        assert_eq!(
+            out,
+            concat!(
+                "NS 1 2 3 4 5 6 7 8 9 -10\n",
+                "NS 11 12 13 14 15 16 17 18 19 20\n",
+                "NS 21 22 23 24 25 26 27 28 29 -30\n",
+            )
+        );
+    }
 
     #[test]
     fn analyzes_2dm_with_triangles_and_quads() {

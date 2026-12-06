@@ -132,6 +132,51 @@ Use `limit` (default 50, maximum 200) and `offset` (a zero-based row index) to p
 the table. The response includes the axis `length`, total `sample_count`, and
 pagination metadata.
 
+## Reconstruct a surface from cross-sections
+
+`cadmesh_profiles_surface` creates a triangulated 2.5D surface from station/offset/Z
+samples. Stations use planar distance along the axis from `station_start`, with the
+requested `station_direction`. Negative offsets are left and positive offsets are
+right when facing increasing station. Stations within floating-point roundoff of an
+interior axis vertex use its exact XY position and the bisector of its adjacent
+directions. Axis endpoints use the adjacent segment.
+
+```json
+{
+  "axis": [[0, 0], [20, 0]],
+  "station_start": 100,
+  "station_direction": "increasing",
+  "station_range": [104, 116],
+  "profiles": [
+    {"station": 104, "samples": [[-2, 6], [0, 4], [2, 6]]},
+    {"station": 116, "samples": [[-2, 8], [0, 6], [2, 8]]}
+  ],
+  "output_name": "channel.2dm"
+}
+```
+
+Supply a profile at both bounds of the inclusive `station_range`, which must lie
+within the axis station limits. Profiles may arrive in any order. Each station is
+unique and within the range. Each row has at least two finite [offset, absolute Z]
+pairs in strictly increasing offset order.
+
+Adjacent profiles are paired by normalized offsets, measured from each profile's
+left endpoint as a fraction of its width. Offsets that match within floating-point
+roundoff keep their original offset and elevation on each profile. The tool
+interpolates unmatched offsets, triangulates the resulting strip, and shares the nodes on
+each intermediate cross-section. It retains all source samples and limits the
+surface to the supplied cross-sections and the straight edges connecting their
+ends. Folded, degenerate, and self-intersecting lofts return `invalid_input`.
+Place extra explicit sections where straight connections would miss a bend or a
+change in grade.
+
+The new `.2dm` under `outputs/` contains the TIN and one 3D polyline per supplied
+station in increasing station order. The polylines are encoded as SMS node strings
+(`NS`) referencing TIN nodes in increasing offset order. They include any
+interpolated seam nodes. The response includes `output_path`, `station_range`,
+`profile_count`, `vertex_count`, and `triangle_count`. Inspect the TIN with
+`cadmesh_summary`. [Aquaveo 2DM format](https://smsdocs.aquaveo.com/SMS_User_Manual_12.1.pdf#page=1195)
+
 ## Slope daylight lines
 
 `cadmesh_daylight_line` traces first contact with a 2.5D terrain mesh (`.2dm`, `.obj`,
