@@ -123,7 +123,8 @@ def test_registry_summary_and_path_errors(commands, fixtures, server, prefix, pa
             else:
                 unsupported = "binary.dxf" if server == "mcp-dxf" else "unsupported.dat"
                 (fixtures / unsupported).write_bytes(b"AutoCAD Binary DXF\r\n\x1a\0")
-                await _error(client, summary_tool, "unsupported_format", **{path_key: unsupported})
+                code = "cannot_open_dxf" if server == "mcp-dxf" else "unsupported_format"
+                await _error(client, summary_tool, code, **{path_key: unsupported})
 
     asyncio.run(run())
 

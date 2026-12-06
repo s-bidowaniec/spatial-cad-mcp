@@ -86,24 +86,64 @@ pub fn publish_output<T>(
     output_name: &str,
     write: impl FnOnce(&Path) -> Result<T, ToolError>,
 ) -> Result<T, ToolError> {
-    let output = sandbox
-        .resolve_output(output_name)
-        .map_err(ToolError::from_sandbox)?;
-    let parent = output.parent().ok_or_else(|| {
-        ToolError::new("internal_error", "No parent directory for the output.")
-    })?;
+    publish_outputs(sandbox, &[output_name], |paths| write(&paths[0]))
+}
+
+/// Stage related outputs before publishing any of them. Refuse existing outputs and
+/// roll back this call's links if a concurrent publisher claims one of the names.
+pub fn publish_outputs<T>(
+    sandbox: &WorkspaceSandbox,
+    output_names: &[&str],
+    write: impl FnOnce(&[PathBuf]) -> Result<T, ToolError>,
+) -> Result<T, ToolError> {
+    let outputs = output_names
+        .iter()
+        .map(|name| {
+            sandbox
+                .resolve_output(name)
+                .map_err(ToolError::from_sandbox)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if outputs.is_empty() {
+        return write(&[]);
+    }
+    let unique = outputs.iter().collect::<std::collections::HashSet<_>>();
+    if unique.len() != outputs.len() {
+        return Err(ToolError::new(
+            "invalid_input",
+            "Output names must be distinct.",
+        ));
+    }
+    let parent = outputs[0]
+        .parent()
+        .ok_or_else(|| ToolError::new("internal_error", "No parent directory for the output."))?;
     let staging = tempfile::tempdir_in(parent).map_err(|error| {
         ToolError::new("internal_error", format!("Cannot stage output: {error}"))
     })?;
-    let staged_file = staging.path().join(output_name);
-    let result = write(&staged_file)?;
-    std::fs::hard_link(&staged_file, &output).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            ToolError::new("output_exists", "Choose a new, unique output name.")
-        } else {
-            ToolError::new("internal_error", format!("Cannot publish output: {error}"))
+    let staged = output_names
+        .iter()
+        .map(|name| staging.path().join(name))
+        .collect::<Vec<_>>();
+    let result = write(&staged)?;
+    for (index, (staged_file, output)) in staged.iter().zip(&outputs).enumerate() {
+        if let Err(error) = std::fs::hard_link(staged_file, output) {
+            for published in &outputs[..index] {
+                if let Err(rollback) = std::fs::remove_file(published) {
+                    return Err(ToolError::new(
+                        "internal_error",
+                        format!(
+                            "Cannot publish outputs ({error}) or remove a partially published file ({rollback})."
+                        ),
+                    ));
+                }
+            }
+            return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                ToolError::new("output_exists", "Choose a new, unique output name.")
+            } else {
+                ToolError::new("internal_error", format!("Cannot publish output: {error}"))
+            });
         }
-    })?;
+    }
     Ok(result)
 }
 
@@ -390,5 +430,24 @@ mod tests {
         let (out, truncated) = truncate_value("zażółć gęślą jaźń", 6);
         assert!(truncated);
         assert!(out.starts_with("zażółć... (+11 chars)"));
+    }
+
+    #[test]
+    fn rolls_back_batch_if_a_destination_is_claimed_during_staging() {
+        let directory = tempfile::tempdir().unwrap();
+        let sandbox = WorkspaceSandbox::from_root(directory.path()).unwrap();
+        let first = directory.path().join("outputs/first.dxf");
+        let second = directory.path().join("outputs/second.csv");
+
+        let result = publish_outputs(&sandbox, &["first.dxf", "second.csv"], |staged| {
+            std::fs::write(&staged[0], b"dxf").unwrap();
+            std::fs::write(&staged[1], b"csv").unwrap();
+            std::fs::write(&second, b"other publisher").unwrap();
+            Ok(())
+        });
+
+        assert_eq!(result.unwrap_err().code, "output_exists");
+        assert!(!first.exists());
+        assert_eq!(std::fs::read(second).unwrap(), b"other publisher");
     }
 }

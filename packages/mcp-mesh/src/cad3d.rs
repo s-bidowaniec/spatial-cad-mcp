@@ -4,7 +4,12 @@
 //! - `mesh_to_dxf`: export mesh faces (`3DFACE` per part/material) + 3D boundary polylines to DXF
 
 use crate::mesh::Mesh;
+use crate::terrain::{MIN_TWICE_AREA, twice_projected_area};
 use cad_envelope::ToolError;
+use rstar::{
+    AABB, RTree,
+    primitives::{GeomWithData, Line, Rectangle},
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -228,14 +233,25 @@ enum CutKey {
     Edge(usize, usize),
 }
 
-/// Cut a surface mesh with an arbitrary 3D plane and write chained 3D polylines
-/// to `output_dxf`.
+pub(crate) type Polylines = Vec<(Vec<[f64; 3]>, bool)>;
+
+pub(crate) fn export_polylines(
+    polylines: &Polylines,
+    layer: &str,
+    output: &Path,
+) -> Result<(), ToolError> {
+    let refs = polylines
+        .iter()
+        .map(|(pts, closed)| (layer, pts.as_slice(), *closed))
+        .collect::<Vec<_>>();
+    write_dxf_polylines_3d(&refs, output, DxfUnits::Meters)
+}
+
+/// Cut a surface mesh with an arbitrary 3D plane and chain the resulting lines.
 pub fn cut_mesh_with_plane(
     mesh: &Mesh,
     plane: Plane3D,
-    layer_name: &str,
-    output_dxf: &Path,
-) -> Result<CutPlaneReport, ToolError> {
+) -> Result<(CutPlaneReport, Polylines), ToolError> {
     if mesh.vertices.is_empty() {
         return Err(ToolError::new("invalid_input", "Mesh has no vertices."));
     }
@@ -307,7 +323,7 @@ pub fn cut_mesh_with_plane(
                 }
             }
         }
-        if keys.len() == 2 {
+        if keys.len() == 2 && points[&keys[0]] != points[&keys[1]] {
             segments.push((keys[0], keys[1]));
         }
     }
@@ -333,25 +349,24 @@ pub fn cut_mesh_with_plane(
         polylines.push((pts, closed));
     }
 
-    let refs: Vec<(&str, &[[f64; 3]], bool)> = polylines
-        .iter()
-        .map(|(pts, closed)| (layer_name, pts.as_slice(), *closed))
-        .collect();
-    write_dxf_polylines_3d(&refs, output_dxf, DxfUnits::Meters)?;
-
-    Ok(CutPlaneReport {
+    let report = CutPlaneReport {
         polyline_count: polylines.len(),
         closed_count,
         total_length_3d: round3(total_len),
         triangles_cut: segments.len(),
         coplanar_triangles: coplanar,
-    })
+    };
+    Ok((report, polylines))
 }
 
 // ---------- mesh_volumes_intersect ----------
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VolumesIntersectReport {
+    pub surface_a_area: f64,
+    pub surface_b_area: f64,
+    pub exclusive_a_area: f64,
+    pub exclusive_b_area: f64,
     pub common_area: f64,
     pub fill_area: f64,
     pub cut_area: f64,
@@ -368,7 +383,8 @@ pub struct VolumesIntersectReport {
 
 struct Tri25D {
     xy: [[f64; 2]; 3], // CCW in local XY
-    aabb: [f64; 4],
+    aabb: AABB<[f64; 2]>,
+    area: f64,
     plane: [f64; 3], // z = plane[0]*x + plane[1]*y + plane[2]
 }
 
@@ -376,28 +392,15 @@ fn build_tri25d(mesh: &Mesh, origin: [f64; 3]) -> Vec<Tri25D> {
     let tris = mesh_triangles(mesh);
     let mut out = Vec::with_capacity(tris.len());
     for t in tris {
-        let mut p = [
-            [
-                mesh.vertices[t[0]][0] - origin[0],
-                mesh.vertices[t[0]][1] - origin[1],
-                mesh.vertices[t[0]][2] - origin[2],
-            ],
-            [
-                mesh.vertices[t[1]][0] - origin[0],
-                mesh.vertices[t[1]][1] - origin[1],
-                mesh.vertices[t[1]][2] - origin[2],
-            ],
-            [
-                mesh.vertices[t[2]][0] - origin[0],
-                mesh.vertices[t[2]][1] - origin[1],
-                mesh.vertices[t[2]][2] - origin[2],
-            ],
-        ];
-        let cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1])
-            - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
-        if cross.abs() < 1e-12 {
+        let world = t.map(|index| mesh.vertices[index]);
+        let cross = twice_projected_area(world);
+        if !cross.is_finite()
+            || cross.abs() < MIN_TWICE_AREA
+            || !world.iter().flatten().all(|coordinate| coordinate.is_finite())
+        {
             continue;
         }
+        let mut p = world.map(|[x, y, z]| [x - origin[0], y - origin[1], z - origin[2]]);
         if cross < 0.0 {
             p.swap(1, 2);
         }
@@ -417,7 +420,8 @@ fn build_tri25d(mesh: &Mesh, origin: [f64; 3]) -> Vec<Tri25D> {
         let max_y = p[0][1].max(p[1][1]).max(p[2][1]);
         out.push(Tri25D {
             xy: [[p[0][0], p[0][1]], [p[1][0], p[1][1]], [p[2][0], p[2][1]]],
-            aabb: [min_x, min_y, max_x, max_y],
+            aabb: AABB::from_corners([min_x, min_y], [max_x, max_y]),
+            area: cross.abs() / 2.0,
             plane: [a, b, c],
         });
     }
@@ -498,23 +502,124 @@ fn poly_area_and_centroid(poly: &[[f64; 2]]) -> (f64, [f64; 2]) {
     (area, [cx / (3.0 * a2), cy / (3.0 * a2)])
 }
 
-/// Exact non-rasterized overlay of two 2.5D surfaces (A = existing, B = design):
+fn xy_key([x, y]: [f64; 2]) -> [i64; 2] {
+    [(x * 1e5).round() as i64, (y * 1e5).round() as i64]
+}
+
+fn zero_segment(poly: &[[f64; 2]], values: &[f64]) -> Option<[[f64; 2]; 2]> {
+    let mut points = Vec::new();
+    for (i, &v) in values.iter().enumerate() {
+        let j = (i + 1) % poly.len();
+        let next = values[j];
+        if v == 0.0 {
+            points.push(poly[i]);
+        } else if next != 0.0 && (v > 0.0) != (next > 0.0) {
+            let t = v / (v - next);
+            let [x, y] = poly[i];
+            points.push([x + t * (poly[j][0] - x), y + t * (poly[j][1] - y)]);
+        }
+    }
+
+    let mut longest = 1e-6;
+    let mut segment = None;
+    for (i, &p) in points.iter().enumerate() {
+        for &q in &points[i + 1..] {
+            let distance = (q[0] - p[0]).hypot(q[1] - p[1]);
+            if distance > longest {
+                longest = distance;
+                segment = Some([p, q]);
+            }
+        }
+    }
+    segment
+}
+
+fn trace_equal_rim(
+    poly: &[[f64; 2]],
+    values: &[f64],
+    equal_edges: &RTree<Line<[f64; 2]>>,
+    mut add_segment: impl FnMut([[f64; 2]; 2]),
+) {
+    const EDGE_EPS: f64 = 1e-6;
+    for (i, &[x, y]) in poly.iter().enumerate() {
+        let j = (i + 1) % poly.len();
+        let [end_x, end_y] = poly[j];
+        let length = (end_x - x).hypot(end_y - y);
+        let (height, end_height) = (values[i], values[j]);
+        if length <= EDGE_EPS || (height == 0.0 && end_height == 0.0) {
+            // An exact zero edge is already covered by zero_segment.
+            continue;
+        }
+
+        let dx = (end_x - x) / length;
+        let dy = (end_y - y) / length;
+        let envelope = AABB::from_corners(
+            [x.min(end_x) - EDGE_EPS, y.min(end_y) - EDGE_EPS],
+            [x.max(end_x) + EDGE_EPS, y.max(end_y) + EDGE_EPS],
+        );
+        let project = |[px, py]: [f64; 2]| {
+            let (rx, ry) = (px - x, py - y);
+            (rx * dx + ry * dy, rx * dy - ry * dx)
+        };
+        let point_at = |distance| [x + distance * dx, y + distance * dy];
+
+        for edge in equal_edges.locate_in_envelope_intersecting(&envelope) {
+            let (start, start_offset) = project(edge.from);
+            let (end, end_offset) = project(edge.to);
+            // Both polygons are CCW, so neighbors traverse their shared edge
+            // in opposite directions. Clip to the interval common to both.
+            if start <= end || start_offset.abs() > EDGE_EPS || end_offset.abs() > EDGE_EPS {
+                continue;
+            }
+            let lo = end.max(0.0);
+            let hi = start.min(length);
+            if hi - lo <= EDGE_EPS {
+                continue;
+            }
+
+            if (height < 0.0 && end_height > 0.0) || (height > 0.0 && end_height < 0.0) {
+                let crossing = length * height / (height - end_height);
+                if lo + EDGE_EPS < crossing && crossing < hi - EDGE_EPS {
+                    // Give the crossing and the rim a shared endpoint for chaining.
+                    add_segment([point_at(lo), point_at(crossing)]);
+                    add_segment([point_at(crossing), point_at(hi)]);
+                    continue;
+                }
+            }
+            add_segment([point_at(lo), point_at(hi)]);
+        }
+    }
+}
+
+/// Exact non-rasterized overlay of two 2.5D surfaces (A = baseline, B = comparison):
 /// computes exact fill/cut volumes, areas, dz range, and zero-lines (zB = zA).
 pub fn overlay_volumes_and_intersect(
     surf_a: &Mesh,
     surf_b: &Mesh,
     height_tol: f64,
-    output_dxf: Option<&Path>,
-) -> Result<VolumesIntersectReport, ToolError> {
+    require_overlap: bool,
+) -> Result<(VolumesIntersectReport, Polylines), ToolError> {
     if surf_a.vertices.is_empty() || surf_b.vertices.is_empty() {
         return Err(ToolError::new(
             "invalid_input",
             "Both surfaces must contain vertices.",
         ));
     }
-    let origin = surf_a.vertices[0];
+    let origin = surf_a
+        .faces
+        .first()
+        .map_or(surf_a.vertices[0], |face| surf_a.vertices[face.verts[0]]);
     let tris_a = build_tri25d(surf_a, origin);
     let tris_b = build_tri25d(surf_b, origin);
+    let area_a = tris_a.iter().map(|tri| tri.area).sum::<f64>();
+    let area_b = tris_b.iter().map(|tri| tri.area).sum::<f64>();
+    let index_b = RTree::bulk_load(
+        tris_b
+            .iter()
+            .enumerate()
+            .map(|(index, tri)| GeomWithData::new(Rectangle::from_aabb(tri.aabb), index))
+            .collect(),
+    );
 
     let mut common_area = 0.0;
     let mut fill_area = 0.0;
@@ -525,6 +630,9 @@ pub fn overlay_volumes_and_intersect(
     let mut dz_min = f64::INFINITY;
     let mut dz_max = f64::NEG_INFINITY;
     let mut overlap_pieces = 0usize;
+    let eff_tol = height_tol.max(1e-6);
+    let mut equal_edges = Vec::new();
+    let mut line_candidates = Vec::new();
 
     // Weld zero-line endpoints at 1e-5 m in local XY
     let mut zpt_map: HashMap<[i64; 2], usize> = HashMap::new();
@@ -533,7 +641,7 @@ pub fn overlay_volumes_and_intersect(
     let mut zero_segs: Vec<(usize, usize)> = Vec::new();
 
     let mut intern_zpt = |pt: [f64; 3]| -> usize {
-        let key = [(pt[0] * 1e5).round() as i64, (pt[1] * 1e5).round() as i64];
+        let key = xy_key([pt[0], pt[1]]);
         let idx = *zpt_map.entry(key).or_insert_with(|| {
             let id = zpt_sum.len();
             zpt_sum.push([0.0; 3]);
@@ -548,14 +656,13 @@ pub fn overlay_volumes_and_intersect(
     };
 
     for ta in &tris_a {
-        for tb in &tris_b {
-            if ta.aabb[2] < tb.aabb[0]
-                || ta.aabb[0] > tb.aabb[2]
-                || ta.aabb[3] < tb.aabb[1]
-                || ta.aabb[1] > tb.aabb[3]
-            {
-                continue;
-            }
+        let mut candidates = index_b
+            .locate_in_envelope_intersecting(&ta.aabb)
+            .map(|entry| entry.data)
+            .collect::<Vec<_>>();
+        candidates.sort_unstable();
+        for candidate in candidates {
+            let tb = &tris_b[candidate];
             // Exact triangle-triangle intersection in 2D via Sutherland-Hodgman
             let mut poly = ta.xy.to_vec();
             for e in 0..3 {
@@ -591,9 +698,13 @@ pub fn overlay_volumes_and_intersect(
             dz_min = dz_min.min(vmin);
             dz_max = dz_max.max(vmax);
 
-            let eff_tol = height_tol.max(1e-6);
             if (-vmin).max(vmax) <= eff_tol {
                 coplanar_area += area;
+                for (&from, &to) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                    if from != to {
+                        equal_edges.push(Line::new(from, to));
+                    }
+                }
                 continue;
             }
 
@@ -622,49 +733,31 @@ pub fn overlay_volumes_and_intersect(
                 }
             }
 
-            // Extract zero-line segment if d = 0 crosses or touches >= 2 vertices
-            let n_zero = vals.iter().filter(|&&v| v == 0.0).count();
-            let mixed = vmin < 0.0 && vmax > 0.0;
-            if mixed || n_zero >= 2 {
-                let mut zpts: Vec<[f64; 2]> = Vec::new();
-                for i in 0..poly.len() {
-                    let j = (i + 1) % poly.len();
-                    if vals[i] == 0.0 {
-                        zpts.push(poly[i]);
-                    } else if vals[j] != 0.0 && (vals[i] > 0.0) != (vals[j] > 0.0) {
-                        let t = vals[i] / (vals[i] - vals[j]);
-                        zpts.push([
-                            poly[i][0] + t * (poly[j][0] - poly[i][0]),
-                            poly[i][1] + t * (poly[j][1] - poly[i][1]),
-                        ]);
-                    }
-                }
-                if zpts.len() >= 2 {
-                    let p0 = zpts[0];
-                    let mut far_idx = 1;
-                    let mut far_d = 0.0;
-                    for (idx, q) in zpts.iter().enumerate().skip(1) {
-                        let d = (q[0] - p0[0]).hypot(q[1] - p0[1]);
-                        if d > far_d {
-                            far_d = d;
-                            far_idx = idx;
-                        }
-                    }
-                    if far_d > 1e-6 {
-                        let q0 = p0;
-                        let q1 = zpts[far_idx];
-                        let za0 = ta.plane[0] * q0[0] + ta.plane[1] * q0[1] + ta.plane[2];
-                        let za1 = ta.plane[0] * q1[0] + ta.plane[1] * q1[1] + ta.plane[2];
-                        let i0 = intern_zpt([q0[0], q0[1], za0]);
-                        let i1 = intern_zpt([q1[0], q1[1], za1]);
-                        if i0 != i1 {
-                            zero_segs.push((i0, i1));
-                        }
-                    }
-                }
+            line_candidates.push((poly, vals, ta.plane));
+        }
+    }
+    if require_overlap && overlap_pieces == 0 {
+        return Err(ToolError::new(
+            "invalid_input",
+            "Surfaces have no positive-area overlap.",
+        ));
+    }
+
+    // Trace crossings from the integration values and rims from shared edges.
+    let equal_edges = RTree::bulk_load(equal_edges);
+    for (poly, values, plane) in line_candidates {
+        let mut add_segment = |segment: [[f64; 2]; 2]| {
+            let [a, b] =
+                segment.map(|[x, y]| intern_zpt([x, y, plane[0] * x + plane[1] * y + plane[2]]));
+            if a != b {
+                zero_segs.push((a, b));
             }
-            // Keep vals owned to avoid unused warning if simplified
-            let _ = vals.len();
+        };
+        if let Some(segment) = zero_segment(&poly, &values) {
+            add_segment(segment);
+        }
+        if equal_edges.size() > 0 {
+            trace_equal_rim(&poly, &values, &equal_edges, add_segment);
         }
     }
 
@@ -694,15 +787,11 @@ pub fn overlay_volumes_and_intersect(
         zero_lines.push((pts, closed));
     }
 
-    if let Some(out_path) = output_dxf {
-        let refs: Vec<(&str, &[[f64; 3]], bool)> = zero_lines
-            .iter()
-            .map(|(pts, closed)| ("ZERO_LINE", pts.as_slice(), *closed))
-            .collect();
-        write_dxf_polylines_3d(&refs, out_path, DxfUnits::Meters)?;
-    }
-
-    Ok(VolumesIntersectReport {
+    let report = VolumesIntersectReport {
+        surface_a_area: round3(area_a),
+        surface_b_area: round3(area_b),
+        exclusive_a_area: round3((area_a - common_area).max(0.0)),
+        exclusive_b_area: round3((area_b - common_area).max(0.0)),
         common_area: round3(common_area),
         fill_area: round3(fill_area),
         cut_area: round3(cut_area),
@@ -715,7 +804,8 @@ pub fn overlay_volumes_and_intersect(
         zero_line_count: zero_lines.len(),
         zero_line_length_2d: round3(zero_len_2d),
         overlap_pieces,
-    })
+    };
+    Ok((report, zero_lines))
 }
 
 // ---------- mesh_to_dxf ----------
@@ -861,4 +951,129 @@ pub fn export_mesh_to_dxf(
         boundary_loops: boundary_chains.len(),
         faces_per_layer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::{Face, MeshFormat};
+
+    fn surface(vertices: &[[f64; 3]], faces: &[&[usize]]) -> Mesh {
+        Mesh {
+            format: MeshFormat::Sms2dm,
+            vertices: vertices.to_vec(),
+            faces: faces
+                .iter()
+                .enumerate()
+                .map(|(index, verts)| Face {
+                    id: index as i64 + 1,
+                    verts: verts.to_vec(),
+                    part: "Terrain".into(),
+                })
+                .collect(),
+        }
+    }
+
+    fn assert_segments(lines: &Polylines, expected: &[[[f64; 2]; 2]]) {
+        let segment_key = |segment: [[f64; 2]; 2]| {
+            let mut segment = segment.map(xy_key);
+            segment.sort_unstable();
+            segment
+        };
+        let mut actual = Vec::new();
+        for (points, closed) in lines {
+            assert!(!closed);
+            assert!(points.iter().all(|point| (point[2] - 50.0).abs() < 1e-9));
+            for pair in points.windows(2) {
+                actual.push(segment_key([
+                    [pair[0][0], pair[0][1]],
+                    [pair[1][0], pair[1][1]],
+                ]));
+            }
+        }
+        actual.sort_unstable();
+        let mut expected = expected
+            .iter()
+            .copied()
+            .map(segment_key)
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn zero_crossing_meets_equal_rim_without_a_diagonal() {
+        let a = surface(
+            &[
+                [-10.0, -100.0, 50.0],
+                [10.0, -100.0, 50.0],
+                [10.0, 100.0, 50.0],
+                [-10.0, 100.0, 50.0],
+                [50.0, 0.0, 50.0],
+            ],
+            &[&[0, 1, 2, 3], &[1, 4, 2]],
+        );
+        let b = surface(
+            &[
+                [0.0, 5.0, 50.0],
+                [30.0, -25.0, 49.988],
+                [30.0, 35.0, 50.012],
+            ],
+            &[&[0, 1, 2]],
+        );
+        let (report, lines) = overlay_volumes_and_intersect(&a, &b, 0.005, true).unwrap();
+        assert_eq!(
+            (report.coplanar_area, report.cut_area, report.fill_area),
+            (100.0, 400.0, 400.0)
+        );
+        assert_eq!(report.zero_line_length_2d, 40.0);
+        assert_segments(
+            &lines,
+            &[
+                [[10.0, -5.0], [10.0, 5.0]],
+                [[10.0, 5.0], [10.0, 15.0]],
+                [[10.0, 5.0], [30.0, 5.0]],
+            ],
+        );
+    }
+
+    #[test]
+    fn equal_rim_ends_inside_unequal_edge() {
+        let a = surface(
+            &[
+                [0.0, 0.0, 50.0],
+                [5.0, 0.0, 50.0],
+                [10.0, 0.0, 50.0],
+                [0.0, 20.0, 50.0],
+                [5.0, 20.0, 50.0],
+                [10.0, 20.0, 50.0],
+            ],
+            &[&[0, 1, 4, 3], &[1, 2, 5, 4]],
+        );
+        let b = surface(
+            &[
+                [0.0, 0.0, 50.004],
+                [5.0, 0.0, 50.004],
+                [10.0, 0.0, 52.0],
+                [0.0, 20.0, 52.0],
+                [5.0, 20.0, 50.004],
+                [10.0, 20.0, 52.0],
+                [0.0, 10.0, 50.004],
+                [5.0, 10.0, 50.004],
+            ],
+            &[&[0, 1, 7, 6], &[6, 7, 3], &[7, 4, 3], &[1, 2, 5, 4]],
+        );
+        let (report, lines) = overlay_volumes_and_intersect(&a, &b, 0.005, true).unwrap();
+        assert_eq!(report.coplanar_area, 50.0);
+        assert_eq!(report.zero_line_length_2d, 15.0);
+        // The baseline triangulation also splits the horizontal rim at its diagonal.
+        assert_segments(
+            &lines,
+            &[
+                [[0.0, 10.0], [2.5, 10.0]],
+                [[2.5, 10.0], [5.0, 10.0]],
+                [[5.0, 0.0], [5.0, 10.0]],
+            ],
+        );
+    }
 }

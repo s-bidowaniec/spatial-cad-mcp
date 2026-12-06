@@ -7,6 +7,13 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub(crate) fn normalize_drawing(raw: &[u8]) -> Result<(Vec<u8>, usize), ToolError> {
+    if raw.starts_with(b"AutoCAD Binary DXF") {
+        return Ok((crate::binary::decode(raw)?, 0));
+    }
+    Ok(repair_mesh_counts(raw))
+}
+
 /// Losslessly repair a known LibreDWG ASCII DXF omission where `AcDbSubDMesh`
 /// omits group `95` (edge crease count). All original bytes are preserved
 /// unchanged; returns `(repaired_bytes, repaired_mesh_count)`.
@@ -602,14 +609,7 @@ pub fn parse_dxf_file(path: &Path) -> Result<DxfDocument, ToolError> {
 }
 
 pub fn parse_dxf_bytes(raw: &[u8]) -> Result<DxfDocument, ToolError> {
-    if raw.starts_with(b"AutoCAD Binary DXF") {
-        return Err(ToolError::new(
-            "unsupported_format",
-            "Binary DXF is not supported yet. Convert the drawing to ASCII DXF and retry.",
-        ));
-    }
-
-    let (repaired_bytes, mesh_counts_repaired) = repair_mesh_counts(raw);
+    let (repaired_bytes, mesh_counts_repaired) = normalize_drawing(raw)?;
     let content = String::from_utf8_lossy(&repaired_bytes);
     let pairs = collect_pairs(&content)?;
 
@@ -1353,8 +1353,8 @@ EOF
     }
 
     #[test]
-    fn rejects_binary_dxf() {
+    fn rejects_truncated_binary_dxf() {
         let err = parse_dxf_bytes(b"AutoCAD Binary DXF\r\n\x1a\0").unwrap_err();
-        assert_eq!(err.code, "unsupported_format");
+        assert_eq!(err.code, "cannot_open_dxf");
     }
 }

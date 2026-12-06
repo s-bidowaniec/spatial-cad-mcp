@@ -13,7 +13,7 @@
 
 use crate::cad3d::{
     CutPlaneReport, MeshToDxfReport, Plane3D, VolumesIntersectReport, cut_mesh_with_plane,
-    export_mesh_to_dxf, overlay_volumes_and_intersect,
+    export_mesh_to_dxf, export_polylines, overlay_volumes_and_intersect,
 };
 use crate::constrained_tin::{self, PolylineParams, PolylineReport, TinParams};
 use crate::daylight_tool::{self, DaylightParams};
@@ -25,9 +25,10 @@ use crate::mesh::{
 };
 use crate::profile::{Profile, ProfileParams, ProfileSample};
 use crate::surface_clip::{ClipCounts, ClipParams, clip_polygon, clip_surface};
+use crate::terrain::{self, TerrainSummary};
 use cad_envelope::{
-    Envelope, ToolError, paginate, publish_output, resolve_input_file, run_blocking_envelope,
-    run_envelope,
+    Envelope, ToolError, paginate, publish_output, publish_outputs, resolve_input_file,
+    run_blocking_envelope, run_envelope,
 };
 use cad_sandbox::WorkspaceSandbox;
 use rmcp::handler::server::wrapper::Parameters;
@@ -58,7 +59,7 @@ impl MeshServer {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct MeshSummaryParams {
-    /// Path to the mesh file (.2dm, .obj, .stl), relative to MCP_CAD_WORKSPACE_ROOT.
+    /// Path to a mesh or terrain source, relative to MCP_CAD_WORKSPACE_ROOT. Supports the same formats as cadmesh_cut_plane.
     /// Traversal ('..') and symlink escapes outside the workspace are rejected.
     pub mesh_path: String,
 }
@@ -188,10 +189,17 @@ struct MeshImproveFlipsData {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct MeshCutPlaneParams {
-    /// Path to the source surface mesh (.2dm, .obj, .stl), relative to MCP_CAD_WORKSPACE_ROOT.
+    /// Terrain path relative to MCP_CAD_WORKSPACE_ROOT (.2dm, .obj, .stl, XYZ .csv, .dxf, .tif, .tiff or .asc).
     pub mesh_path: String,
-    /// Plain output DXF file name (e.g. "contour_105.dxf") written under `<workspace>/outputs/`. Must not already exist.
-    pub output_name: String,
+    /// Optional new DXF file name under `<workspace>/outputs/`. Omit for a report-only preview.
+    #[serde(default)]
+    pub output_name: Option<String>,
+    /// Optional exact DXF source layer name (case-insensitive).
+    #[serde(default)]
+    pub source_layer: Option<String>,
+    /// Return invalid_input without publishing a DXF if no lines are found (default false).
+    #[serde(default)]
+    pub require_nonempty: bool,
     /// Horizontal plane elevation Z (e.g. 105.0 for a contour / waterline). Mutually exclusive with `origin`/`normal` or `points`.
     #[serde(default)]
     pub z_level: Option<f64>,
@@ -212,22 +220,35 @@ pub struct MeshCutPlaneParams {
 #[derive(Debug, Serialize)]
 struct MeshCutPlaneData {
     mesh_path: String,
-    output_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_path: Option<String>,
     report: CutPlaneReport,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct MeshVolumesIntersectParams {
-    /// Path to surface A (existing / baseline mesh: .2dm, .obj, .stl), relative to MCP_CAD_WORKSPACE_ROOT.
+    /// Baseline terrain path relative to MCP_CAD_WORKSPACE_ROOT. Supports the same formats as cadmesh_cut_plane.
     pub surface_a_path: String,
-    /// Path to surface B (design / target mesh: fill where B > A, cut where B < A), relative to MCP_CAD_WORKSPACE_ROOT.
+    /// Comparison terrain path relative to MCP_CAD_WORKSPACE_ROOT. Fill where B > A, cut where B < A.
     pub surface_b_path: String,
+    /// Optional exact source layer for DXF surface A (case-insensitive).
+    #[serde(default)]
+    pub surface_a_layer: Option<String>,
+    /// Optional exact source layer for DXF surface B (case-insensitive).
+    #[serde(default)]
+    pub surface_b_layer: Option<String>,
     /// Height difference tolerance below which A and B are treated as coplanar/equal (default 0.005).
     #[serde(default)]
     pub height_tolerance: Option<f64>,
     /// Optional output DXF filename under `<workspace>/outputs/` to write 3D zero-lines (where zB = zA). Must not already exist.
     #[serde(default)]
     pub output_dxf_name: Option<String>,
+    /// Optional new CSV file name under `<workspace>/outputs/` for the quantities report.
+    #[serde(default)]
+    pub output_csv_name: Option<String>,
+    /// Return invalid_input and publish no files if the footprints lack positive-area overlap (default false).
+    #[serde(default)]
+    pub require_overlap: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -236,6 +257,8 @@ struct MeshVolumesIntersectData {
     surface_b_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_csv_path: Option<String>,
     report: VolumesIntersectReport,
 }
 
@@ -288,6 +311,7 @@ struct MeshSummaryData {
     quad_count: usize,
     part_count: usize,
     bbox: Option<BBox3D>,
+    terrain: TerrainSummary,
     topology: TopologySummary,
     quality: QualitySummary,
     top_parts: Vec<PartSummary>,
@@ -335,7 +359,7 @@ impl MeshServer {
     }
 
     #[tool(
-        description = "Read-only orientation summary of a 2D/3D mesh (.2dm, .obj, .stl): vertex/triangle/quad counts, 3D bounding box, watertightness, boundary/non-manifold edges, Euler characteristic, valence, and aggregate element quality QA. Call this first before querying parts or individual failing faces."
+        description = "Read-only orientation summary of a 2D/3D mesh or terrain source. Reports whole-mesh counts, bounds, topology and quality, plus projected XY area and the counts and bounds of vertices used by usable terrain facets. Call this first before cutting or comparing terrains."
     )]
     pub fn cadmesh_summary(
         &self,
@@ -343,7 +367,7 @@ impl MeshServer {
     ) -> Envelope {
         run_envelope("cadmesh_summary", || {
             let resolved = resolve_input_file(&self.sandbox, &mesh_path)?;
-            let mesh = load_mesh_file(&resolved)?;
+            let mesh = terrain::load(&resolved, None)?;
             let analysis = analyze_mesh(&mesh);
 
             let part_count = analysis.parts.len();
@@ -359,6 +383,7 @@ impl MeshServer {
                     quad_count: analysis.quad_count,
                     part_count,
                     bbox: analysis.bbox,
+                    terrain: terrain::summarize(&mesh),
                     topology: analysis.topology,
                     quality: analysis.quality,
                     top_parts,
@@ -818,7 +843,7 @@ impl MeshServer {
     }
 
     #[tool(
-        description = "Mutating tool: cut a 3D surface mesh (.2dm, .obj, .stl) with an arbitrary plane (horizontal `z_level`, `origin`+`normal`, or 3 `points`), chaining exact edge crossings into continuous 3D DXF polylines under `<workspace>/outputs/<output_name>`."
+        description = "Cut a terrain with an arbitrary plane (horizontal `z_level`, `origin`+`normal`, or 3 `points`). Returns line counts and length. Set `output_name` to publish chained 3D DXF polylines, or omit it to preview."
     )]
     pub fn cadmesh_cut_plane(
         &self,
@@ -853,17 +878,24 @@ impl MeshServer {
                 ));
             };
             let resolved_in = resolve_input_file(&self.sandbox, &params.mesh_path)?;
-            let resolved_out = self
-                .sandbox
-                .resolve_output(&params.output_name)
-                .map_err(ToolError::from_sandbox)?;
-            let mesh = load_mesh_file(&resolved_in)?;
-            let layer = params.layer_name.as_deref().unwrap_or("CUT_PLANE");
-            let report = cut_mesh_with_plane(&mesh, plane, layer, &resolved_out)?;
+            let mesh = terrain::load(&resolved_in, params.source_layer.as_deref())?;
+            let (report, lines) = cut_mesh_with_plane(&mesh, plane)?;
+            if params.require_nonempty && lines.is_empty() {
+                return Err(ToolError::new(
+                    "invalid_input",
+                    "The plane cut contains no lines.",
+                ));
+            }
+            if let Some(name) = params.output_name.as_deref() {
+                let layer = params.layer_name.as_deref().unwrap_or("CUT_PLANE");
+                publish_output(&self.sandbox, name, |output| {
+                    export_polylines(&lines, layer, output)
+                })?;
+            }
             Ok((
                 MeshCutPlaneData {
                     mesh_path: params.mesh_path,
-                    output_path: format!("outputs/{}", params.output_name),
+                    output_path: params.output_name.map(|name| format!("outputs/{name}")),
                     report,
                 },
                 None,
@@ -872,7 +904,7 @@ impl MeshServer {
     }
 
     #[tool(
-        description = "Exact non-rasterized cut/fill volume & surface-intersection overlay between two 3D surfaces (A = existing, B = design). Computes exact fill/cut/net volumes, areas, dz range, and zero-lines (zB = zA). When `output_dxf_name` is set, writes 3D zero-line polylines to `<workspace>/outputs/<output_dxf_name>`."
+        description = "Overlay two 2.5D terrains (A = baseline, B = comparison). Reports footprint areas, cut/fill/net volumes, elevation differences and zero-lines. Optionally publishes 3D DXF zero-lines and a CSV report."
     )]
     pub fn cadmesh_volumes_intersect(
         &self,
@@ -888,22 +920,40 @@ impl MeshServer {
             }
             let pa = resolve_input_file(&self.sandbox, &params.surface_a_path)?;
             let pb = resolve_input_file(&self.sandbox, &params.surface_b_path)?;
-            let resolved_out = match params.output_dxf_name.as_deref() {
-                Some(name) => Some(
-                    self.sandbox
-                        .resolve_output(name)
-                        .map_err(ToolError::from_sandbox)?,
-                ),
-                None => None,
-            };
-            let ma = load_mesh_file(&pa)?;
-            let mb = load_mesh_file(&pb)?;
-            let report = overlay_volumes_and_intersect(&ma, &mb, tol, resolved_out.as_deref())?;
+            let ma = terrain::load(&pa, params.surface_a_layer.as_deref())?;
+            let mb = terrain::load(&pb, params.surface_b_layer.as_deref())?;
+            let (report, lines) =
+                overlay_volumes_and_intersect(&ma, &mb, tol, params.require_overlap)?;
+            let names = params
+                .output_dxf_name
+                .iter()
+                .chain(&params.output_csv_name)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            publish_outputs(&self.sandbox, &names, |outputs| {
+                let mut outputs = outputs.iter();
+                if params.output_dxf_name.is_some() {
+                    export_polylines(&lines, "ZERO_LINE", outputs.next().unwrap())?;
+                }
+                if let Some(path) = outputs.next() {
+                    let error = |message: &dyn std::fmt::Display| {
+                        ToolError::new(
+                            "internal_error",
+                            format!("Cannot write volume CSV: {message}"),
+                        )
+                    };
+                    let mut writer = csv::Writer::from_path(path).map_err(|e| error(&e))?;
+                    writer.serialize(&report).map_err(|e| error(&e))?;
+                    writer.flush().map_err(|e| error(&e))?;
+                }
+                Ok(())
+            })?;
             Ok((
                 MeshVolumesIntersectData {
                     surface_a_path: params.surface_a_path,
                     surface_b_path: params.surface_b_path,
                     output_path: params.output_dxf_name.map(|n| format!("outputs/{n}")),
+                    output_csv_path: params.output_csv_name.map(|n| format!("outputs/{n}")),
                     report,
                 },
                 None,
@@ -1308,7 +1358,9 @@ E4Q 1 1 2 3 4 1
         let cut: Value =
             serde_json::from_str(&srv.cadmesh_cut_plane(Parameters(MeshCutPlaneParams {
                 mesh_path: "surf_b.2dm".to_string(),
-                output_name: "contour_10.dxf".to_string(),
+                output_name: Some("contour_10.dxf".to_string()),
+                source_layer: None,
+                require_nonempty: false,
                 z_level: Some(10.0),
                 origin: None,
                 normal: None,
@@ -1325,8 +1377,12 @@ E4Q 1 1 2 3 4 1
             MeshVolumesIntersectParams {
                 surface_a_path: "surf_a.2dm".to_string(),
                 surface_b_path: "surf_b.2dm".to_string(),
+                surface_a_layer: None,
+                surface_b_layer: None,
                 height_tolerance: Some(0.005),
                 output_dxf_name: Some("zero_line.dxf".to_string()),
+                output_csv_name: None,
+                require_overlap: false,
             },
         )))
         .unwrap();

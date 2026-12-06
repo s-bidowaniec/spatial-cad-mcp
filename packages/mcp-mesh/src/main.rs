@@ -11,6 +11,7 @@ mod mesh;
 mod profile;
 mod server;
 mod surface_clip;
+mod terrain;
 
 use anyhow::Result;
 use cad_sandbox::WorkspaceSandbox;
