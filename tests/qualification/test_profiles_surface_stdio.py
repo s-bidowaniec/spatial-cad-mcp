@@ -80,6 +80,7 @@ def test_v_channel_surface(commands, tmp_path):
     ("origin", "offsets"),
     [
         ((500000, 5600000), ((-0.3, 0, 0.6), (-1, 0, 2))),
+        ((0, 10), ((0, 0.1, 0.3), (0, 1, 3))),
         ((0, 0), ((-0.3, 0, 0.6), (-1, 0, 2))),
         ((0, 0), ((1, 1.2, 1.6), (1, 2, 4))),
     ],
@@ -133,9 +134,14 @@ def test_validation_precedes_output_publication(commands, tmp_path):
             await call(mesh, TOOL, invalid, "invalid_input")
             assert not outputs.exists()
             await call(mesh, TOOL, options)
-            original = (outputs / "channel.2dm").read_bytes()
+            mesh_file = outputs / "channel.2dm"
+            original = mesh_file.read_bytes()
+            unsupported_file = outputs / "channel.obj"
+            unsupported_file.write_text("existing output\n", encoding="ascii")
+            await call(mesh, TOOL, {**options, "output_name": "channel.obj"}, "unsupported_format")
+            assert unsupported_file.read_text(encoding="ascii") == "existing output\n"
             await call(mesh, TOOL, invalid, "invalid_input")
-            assert (outputs / "channel.2dm").read_bytes() == original
+            assert mesh_file.read_bytes() == original
 
     asyncio.run(workflow())
 
