@@ -123,6 +123,60 @@ includes vertex and triangle counts, cap counts in lower/upper order, mantle cou
 edge incidence counts, watertightness and enclosed `volume` in cubic input units.
 The example has volume 24. Inspect the published OBJ with `cadmesh_summary`.
 
+## Export and reopen solids
+
+Call `cadmesh_solid_export` with triangular OBJ sources in metres and one new
+filename per requested format. Supply a `name` for each output of
+`cadmesh_solid_from_contours` to combine its cap and mantle groups into one
+shell. Omit `name` when each OBJ object/group already contains one closed shell.
+Names must be unique and contain 1–31 ASCII letters, digits, underscores or
+hyphens. DXF layer names are compared without regard to case.
+
+```json
+{
+  "sources": [{"obj_path": "outputs/solid.obj", "name": "block_a"}],
+  "output_names": ["exchange.dxf", "exchange.gpkg", "exchange.obj", "exchange.glb"],
+  "epsg": 3857
+}
+```
+
+- DXF writes ASCII `3DFACE` entities on one layer per solid. OBJ writes one
+  named group per solid and no material library. Both preserve XYZ and triangle
+  winding.
+- GeoPackage writes one `PolyhedralSurfaceZ` feature per solid in the
+  `solids` layer with a `name` attribute. Provide an explicit EPSG code for
+  this format. The CRS labels the supplied coordinates without reprojection.
+  The mesh server uses the same GDAL dependency as the GIS server.
+- glTF 2.0 binary writes one named node per solid in a common local scene.
+  It stores the shared minimum XYZ corner in `extras.source_origin_xyz`. For
+  source coordinates `(x, y, z)` relative to that origin, the stored f32 positions
+  are `(x, z, -y)` in metres. This rotation preserves winding. To recover the
+  original frame, map local glTF coordinates `(X, Y, Z)` to `(X, -Z, Y)` and
+  add the stored origin. Viewers can display the local scene directly.
+  [glTF 2.0 coordinate system and units](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units).
+
+Call the read-only `cadmesh_solid_export_qa` with the same `sources` and an
+`export_path` from the export report. It reopens each file independently and
+reports per-solid vertex, face and edge counts, watertightness, orientation,
+signed volume, XYZ bounds, relative volume error and maximum error along each
+XYZ axis. Vertices must match one-to-one, and oriented triangle connectivity
+must agree after remapping. The defaults are `relative_volume_tolerance: 1e-6`
+and `coordinate_tolerance: 1e-5` metres per axis. The readback accepts the
+exchange layouts written by the exporter, plus triangular `MultiPolygonZ`
+features in the same GeoPackage layer layout.
+
+Use `section_plane` with two XY points for an infinite vertical cut, or
+`section_polyline` with 2–33 XY points for a finite cut along its segments.
+Both cut the reopened shell. The report returns 3D polylines with a `closed`
+flag. Finite cuts identify the zero-based `segment_index` for each path.
+Coplanar triangles are counted separately from the line intersections.
+The limits are 200 solids, 250,000 total triangles, 64 MiB per file and
+20,000 section points per response.
+
+Input shell and parameter failures use `invalid_input`. Unreadable exchange
+geometry uses `cannot_open_solid_export`. Failed readback geometry comparisons
+use `solid_qa_failed` and identify the failed check in the message.
+
 ## Clip a TIN to a polygon
 
 `cadmesh_clip_surface` accepts a triangulated 2.5D surface in `mesh_path`, a `polygon`

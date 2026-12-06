@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `cadmesh_solid_from_contours` closes paired XYZ contours into a watertight OBJ,
   checks thickness and edge incidence, and reports enclosed volume (#64).
 
+- `cadmesh_solid_export` publishes named closed solids as DXF, 3D GeoPackage, OBJ
+  or GLB. `cadmesh_solid_export_qa` checks reopened topology, winding, volume and
+  coordinate fidelity, and returns optional vertical sections (#67).
+
 - `gis_pdf_extract` and `mcp-gis pdf-extract` extract styled paths, frames, and
   positioned text from one PDF page with optional two-point scale calibration (#54).
 

@@ -1,6 +1,6 @@
 [package]
 name = "mcp-mesh"
-description = "MCP server for mesh inspection, element quality, and terrain analysis (OBJ, STL, SMS 2DM, XYZ CSV, DXF, and rasters)"
+description = "MCP server for mesh inspection, element quality, terrain analysis, and closed solid exchange (OBJ, STL, SMS 2DM, XYZ CSV, DXF, GeoPackage, GLB, and rasters)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,6 +26,7 @@ rstar = "0.12.2"
 serde.workspace = true
 serde_json.workspace = true
 spade = "2.15.1"
+tempfile.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

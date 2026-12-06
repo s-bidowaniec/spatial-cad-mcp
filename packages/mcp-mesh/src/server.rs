@@ -1,5 +1,5 @@
 //! MCP server for 2D/3D mesh inspection, topology, and element quality QA
-//! (pure Rust, sandboxed, AI-to-AI envelopes).
+//! (sandboxed, AI-to-AI envelopes).
 //!
 //! Supported formats: SMS `.2dm`, Wavefront `.obj`, ASCII & binary `.stl`.
 //!
@@ -26,6 +26,7 @@ use crate::mesh::{
 use crate::profile::{Profile, ProfileParams, ProfileSample};
 use crate::profiles_surface_tool;
 use crate::solid::{SolidParams, build_and_publish};
+use crate::solid_exchange::{self, ExportParams, QaParams};
 use crate::surface_clip::{ClipCounts, ClipParams, clip_polygon, clip_surface};
 use crate::terrain::{self, TerrainSummary};
 use cad_envelope::{
@@ -393,6 +394,30 @@ impl MeshServer {
     ) -> Envelope {
         run_envelope("cadmesh_solid_from_contours", || {
             Ok((build_and_publish(&self.sandbox, params)?, None))
+        })
+    }
+
+    #[tool(
+        description = "Export named, outward-wound triangular OBJ shells to new DXF, GPKG, OBJ or GLB files in outputs/. Use cadmesh_summary on the sources first. Select formats by output filename and supply an EPSG code for GPKG.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    pub fn cadmesh_solid_export(&self, Parameters(params): Parameters<ExportParams>) -> Envelope {
+        run_envelope("cadmesh_solid_export", || {
+            Ok((solid_exchange::export(&self.sandbox, params)?, None))
+        })
+    }
+
+    #[tool(
+        description = "Reopen one solid export and compare its named shells, manifold topology, winding, volume, XYZ bounds, vertices and triangles to the source OBJs. Optionally return sections cut through the reopened geometry.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    pub fn cadmesh_solid_export_qa(&self, Parameters(params): Parameters<QaParams>) -> Envelope {
+        run_envelope("cadmesh_solid_export_qa", || {
+            Ok((solid_exchange::qualify(&self.sandbox, params)?, None))
         })
     }
 
@@ -1500,6 +1525,8 @@ E4Q 1 1 2 3 4 1
             "cadmesh_profiles_surface".to_string(),
             "cadmesh_sample_profile".to_string(),
             "cadmesh_solid_from_contours".to_string(),
+            "cadmesh_solid_export".to_string(),
+            "cadmesh_solid_export_qa".to_string(),
         ]);
         expected.extend(
             CADMESH_TOOLS
